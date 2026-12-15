@@ -18,12 +18,42 @@ from google.genai import types
 
 MODEL_NAME = "gemini-3.5-flash-lite"
 
+# ==========================================
+# Code ඇතුළතම ස්ථිරව තබන දත්ත
+# (කිසිදු Token / Upload එකක් නැතිව ඕනෑම Browser එකකින් පෙනේ)
+# ==========================================
+DEFAULT_SHEETS = [
+    # උදාහරණයක් ලෙස (ඔබේ URLs මෙහි යොදන්න):
+    # {"title": "වාර විභාග ලකුණු", "url": "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit"},
+]
+
+DEFAULT_WEBSITES = [
+    # උදාහරණයක් ලෙස (ඔබේ Website URLs මෙහි යොදන්න):
+    # {"title": "පිරිවෙන් නිවේදන", "url": "https://example.com/page"},
+]
+
+DEFAULT_NOTES = """
+පිරිවෙන් කාර්යාලයේ වැදගත් සටහන්, දුරකථන අංක හෝ නිවේදන මෙහි ලියන්න.
+""".strip()
+
+EMBEDDED_DOCS_TEXT = """
+[ලේඛනය 1: චක්‍රලේඛ / ලිපි ලේඛන සටහන්]
+මෙහි PDF ලේඛනවල ඇති ප්‍රධාන කරුණු හෝ පෙළ කෙලින්ම paste කර තැබිය හැක.
+""".strip()
+
+EMBEDDED_PROGRAMS_TEXT = """
+[වැඩසටහන් / කාලසටහන්]
+මෙහි වැඩසටහන් හෝ කාලසටහන් විස්තර කෙලින්ම paste කර තැබිය හැක.
+""".strip()
+
+
 STORAGE_DIR = "stored_data"
 PDF_DIR = os.path.join(STORAGE_DIR, "pdfs")
 TABLE_DIR = os.path.join(STORAGE_DIR, "tables")
 WEB_DIR = os.path.join(STORAGE_DIR, "websites")
 OCR_CACHE_DIR = os.path.join(STORAGE_DIR, "ocr_cache")
 REGISTRY_FILE = os.path.join(STORAGE_DIR, "registry.json")
+NOTES_FILE = os.path.join(STORAGE_DIR, "notes.txt")
 
 for d in [PDF_DIR, TABLE_DIR, WEB_DIR, OCR_CACHE_DIR]:
     os.makedirs(d, exist_ok=True)
@@ -39,28 +69,111 @@ for k in ["k_docs", "k_prog", "k_tbl"]:
         st.session_state[k] = 0
 
 
-# ==========================================
-# 0. Persistent Storage Registry (Save/Delete)
-# ==========================================
-def load_registry() -> dict:
-    if not os.path.exists(REGISTRY_FILE):
-        return {"pdfs": [], "tables": [], "sheets": [], "websites": []}
+def _get_secret(key: str, default: str = "") -> str:
     try:
-        with open(REGISTRY_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return {
-                "pdfs": data.get("pdfs", []),
-                "tables": data.get("tables", []),
-                "sheets": data.get("sheets", []),
-                "websites": data.get("websites", []),
-            }
+        val = st.secrets.get(key, default)
+        return str(val).strip() if val is not None else default
     except Exception:
-        return {"pdfs": [], "tables": [], "sheets": [], "websites": []}
+        return default
+
+
+def _make_unique_columns(df: pd.DataFrame) -> pd.DataFrame:
+    seen: dict[str, int] = {}
+    new_cols: list[str] = []
+    for idx, col in enumerate(df.columns):
+        base = str(col).strip()
+        if not base or base.lower() == "nan":
+            base = f"Col_{idx}"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        new_cols.append(base if count == 1 else f"{base}_{count}")
+    out = df.copy()
+    out.columns = new_cols
+    return out
+
+
+# ==========================================
+# Persistent Storage + Built-in Defaults
+# ==========================================
+def load_notes_text() -> str:
+    if os.path.exists(NOTES_FILE):
+        try:
+            with open(NOTES_FILE, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            pass
+    return DEFAULT_NOTES
+
+
+def save_notes_text(txt: str) -> None:
+    with open(NOTES_FILE, "w", encoding="utf-8") as f:
+        f.write(txt or "")
+
+
+def _build_default_registry() -> dict:
+    sheets = []
+    for idx, s in enumerate(DEFAULT_SHEETS, start=1):
+        u = (s.get("url") or "").strip()
+        if u and "docs.google.com/spreadsheets" in u:
+            sheets.append(
+                {
+                    "id": f"sht_def_{idx}",
+                    "title": (s.get("title") or f"Default Sheet #{idx}").strip(),
+                    "url": u,
+                }
+            )
+
+    websites = []
+    for idx, w in enumerate(DEFAULT_WEBSITES, start=1):
+        u = (w.get("url") or "").strip()
+        if u:
+            if not u.startswith(("http://", "https://")):
+                u = "https://" + u
+            ok, fetched_title, content = scan_website_url(u)
+            if ok:
+                websites.append(
+                    {
+                        "id": f"web_def_{idx}",
+                        "title": (w.get("title") or fetched_title).strip(),
+                        "url": u,
+                        "chars": len(content),
+                        "content": content,
+                    }
+                )
+
+    return {"pdfs": [], "tables": [], "sheets": sheets, "websites": websites}
+
+
+def load_registry() -> dict:
+    if os.path.exists(REGISTRY_FILE):
+        try:
+            with open(REGISTRY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return {
+                    "pdfs": data.get("pdfs", []),
+                    "tables": data.get("tables", []),
+                    "sheets": data.get("sheets", []),
+                    "websites": data.get("websites", []),
+                }
+        except Exception:
+            pass
+
+    reg = _build_default_registry()
+    save_registry(reg)
+    if not os.path.exists(NOTES_FILE):
+        save_notes_text(DEFAULT_NOTES)
+    return reg
 
 
 def save_registry(reg: dict) -> None:
     with open(REGISTRY_FILE, "w", encoding="utf-8") as f:
         json.dump(reg, f, ensure_ascii=False, indent=2)
+
+
+def restore_defaults() -> None:
+    reg = _build_default_registry()
+    save_registry(reg)
+    save_notes_text(DEFAULT_NOTES)
 
 
 def safe_filename(name: str) -> str:
@@ -197,12 +310,9 @@ def add_bulk_gsheets(raw_lines: str) -> int:
         if not line:
             continue
         if "|" in line:
-            parts = line.split("|", 1)
-            title_part = parts[0].strip()
-            url_part = parts[1].strip()
+            title_part, url_part = [x.strip() for x in line.split("|", 1)]
         else:
-            title_part = ""
-            url_part = line
+            title_part, url_part = "", line
         if add_gsheet_item(title_part, url_part):
             added_count += 1
     return added_count
@@ -291,25 +401,20 @@ def save_scanned_website(title: str, url: str) -> tuple[bool, str]:
     reg = load_registry()
     existing = next((w for w in reg["websites"] if w["url"] == clean_url), None)
     if existing:
-        with open(existing["path"], "w", encoding="utf-8") as f:
-            f.write(content)
         existing["title"] = title.strip() or fetched_title
         existing["chars"] = len(content)
+        existing["content"] = content
         save_registry(reg)
         return True, f"යාවත්කාලීන කරන ලදී ({len(content)} අකුරු)."
 
     item_id = f"web_{uuid.uuid4().hex[:8]}"
-    disk_path = os.path.join(WEB_DIR, f"{item_id}.txt")
-    with open(disk_path, "w", encoding="utf-8") as f:
-        f.write(content)
-
     reg["websites"].append(
         {
             "id": item_id,
             "title": title.strip() or fetched_title,
             "url": clean_url,
-            "path": disk_path,
             "chars": len(content),
+            "content": content,
         }
     )
     save_registry(reg)
@@ -350,22 +455,12 @@ def rescan_all_websites() -> tuple[int, int]:
 
 def delete_website_item(item_id: str) -> None:
     reg = load_registry()
-    kept = []
-    for w in reg["websites"]:
-        if w["id"] == item_id:
-            if os.path.exists(w["path"]):
-                try:
-                    os.remove(w["path"])
-                except Exception:
-                    pass
-        else:
-            kept.append(w)
-    reg["websites"] = kept
+    reg["websites"] = [w for w in reg["websites"] if w["id"] != item_id]
     save_registry(reg)
 
 
 # ==========================================
-# 1. Fast Cached Loaders & Multi-Tab Sheets
+# Fast Cached Loaders & Multi-Tab Sheets
 # ==========================================
 def ocr_pdf_with_gemini(file_bytes: bytes, api_key: str) -> str:
     if not file_bytes or not api_key:
@@ -449,6 +544,8 @@ def normalize_table_df(df: pd.DataFrame, source_label: str) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame()
 
+    df = _make_unique_columns(df)
+
     rename_map = {}
     for col in df.columns:
         c = str(col).strip()
@@ -468,12 +565,14 @@ def normalize_table_df(df: pd.DataFrame, source_label: str) -> pd.DataFrame:
             rename_map[col] = "Rank"
 
     df = df.rename(columns=rename_map)
+    df = _make_unique_columns(df)
 
     if "Name" in df.columns:
         df["Name"] = df["Name"].astype(str).str.strip()
         df = df[df["Name"].notna() & (df["Name"] != "") & (df["Name"] != "nan")].copy()
         df["Name"] = df["Name"].str.replace(r"\s+ඩ+$", "", regex=True)
 
+    df = df.reset_index(drop=True)
     df["Source"] = source_label
     return df
 
@@ -751,7 +850,7 @@ def deep_keyword_search(query: str, df_all: pd.DataFrame, text_sources: list[tup
 
 
 # ==========================================
-# 2. Fast Sinhala Text-to-Speech (edge-tts)
+# Fast Sinhala Text-to-Speech (edge-tts)
 # ==========================================
 def clean_for_speech(text: str) -> str:
     cleaned = re.sub(r"[*#`~_>]", "", text)
@@ -782,27 +881,32 @@ def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -
 
 
 # ==========================================
-# 3. Sidebar: API, Voice, Add & Delete Data
+# Sidebar: API, Voice, Add & Delete Data
 # ==========================================
-default_key = ""
-try:
-    default_key = st.secrets.get("GEMINI_API_KEY", "")
-except Exception:
-    default_key = ""
+api_key = _get_secret("GEMINI_API_KEY", "")
 
 with st.sidebar:
-    st.header("🔑 API Key & පාලනය")
-    api_key = st.text_input(
-        "Gemini API Key:",
-        value=default_key,
-        type="password",
-        placeholder="AIza...",
-    ).strip()
+    st.header("🔑 පාලනය සහ දත්ත")
+    if api_key:
+        st.success("Gemini API Key සක්‍රියයි (Secrets)")
+    else:
+        api_key = st.text_input(
+            "Gemini API Key:",
+            value="",
+            type="password",
+            placeholder="AIza...",
+        ).strip()
 
     if st.button("🔄 සියලුම Sheets සහ Websites නැවුම් කරන්න"):
         st.cache_data.clear()
         ok_w, _ = rescan_all_websites()
         st.success(f"Cache නැවුම් කරන ලදී. (Websites {ok_w} ස්කෑන් විය)")
+        st.rerun()
+
+    if st.button("📌 Built-in Default දත්ත නැවත Load කරන්න"):
+        restore_defaults()
+        st.cache_data.clear()
+        st.success("Default Sheets, Websites සහ සටහන් නැවත load කරන ලදී.")
         st.rerun()
 
     st.divider()
@@ -920,9 +1024,12 @@ with st.sidebar:
 
     notes_box = st.text_area(
         "අතිරේක කාර්යාල සටහන්:",
-        height=80,
+        value=load_notes_text(),
+        height=85,
         placeholder="ලිපි ලේඛන, වැඩසටහන් හෝ නිවේදන සටහන්...",
     )
+    if notes_box != load_notes_text():
+        save_notes_text(notes_box)
 
     st.divider()
     st.header("🗑️ ගබඩා කළ දත්ත මකන්න")
@@ -954,10 +1061,12 @@ with st.sidebar:
             c1.write(f"🔗 {s['title']}")
             if c2.button("❌", key=f"del_{s['id']}", help="මකන්න"):
                 delete_gsheet_item(s["id"])
+                st.cache_data.clear()
                 st.rerun()
         if len(reg_now["sheets"]) > 1:
             if st.button("🧹 සියලුම Google Sheets මකන්න", key="del_all_sheets"):
                 delete_all_gsheets()
+                st.cache_data.clear()
                 st.rerun()
 
     if reg_now["websites"]:
@@ -974,7 +1083,7 @@ with st.sidebar:
 
 
 # ==========================================
-# 4. Cached Knowledge Assembly (Turbo)
+# Cached Knowledge Assembly (Turbo)
 # ==========================================
 @st.cache_data(ttl=120, show_spinner=False)
 def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
@@ -983,6 +1092,14 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
     prog_chunks = []
     pdf_statuses = []
     text_sources = []
+
+    if EMBEDDED_DOCS_TEXT.strip():
+        docs_chunks.append("=== Embedded Documents ===\n" + EMBEDDED_DOCS_TEXT.strip())
+        text_sources.append(("Embedded Docs", EMBEDDED_DOCS_TEXT.strip()))
+
+    if EMBEDDED_PROGRAMS_TEXT.strip():
+        prog_chunks.append("=== Embedded Programs ===\n" + EMBEDDED_PROGRAMS_TEXT.strip())
+        text_sources.append(("Embedded Programs", EMBEDDED_PROGRAMS_TEXT.strip()))
 
     for p in reg.get("pdfs", []):
         if os.path.exists(p["path"]):
@@ -997,7 +1114,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
                 else:
                     docs_chunks.append(block)
 
-    if not docs_chunks:
+    if not any(x[0].startswith(("PDF:", "Local PDF:")) for x in text_sources):
         for lp in sorted(glob.glob("*.pdf")):
             with open(lp, "rb") as f:
                 txt, p_stat = read_pdf_bytes(f.read(), api_key)
@@ -1008,12 +1125,13 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
 
     web_chunks = []
     for w in reg.get("websites", []):
-        if os.path.exists(w["path"]):
+        w_txt = (w.get("content") or "").strip()
+        if not w_txt and w.get("path") and os.path.exists(w["path"]):
             with open(w["path"], "r", encoding="utf-8") as f:
                 w_txt = f.read().strip()
-            if w_txt:
-                web_chunks.append(f"=== Website: {w['title']} ({w['url']}) ===\n{w_txt[:20000]}")
-                text_sources.append((f"Website: {w['title']}", w_txt))
+        if w_txt:
+            web_chunks.append(f"=== Website: {w['title']} ({w['url']}) ===\n{w_txt[:20000]}")
+            text_sources.append((f"Website: {w['title']}", w_txt))
 
     table_frames = []
     sheet_statuses = []
@@ -1139,10 +1257,10 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# 5. Main UI
+# Main UI
 # ==========================================
 st.title("⚡ පිරිවෙන් කාර්යාල සංවාද සහායකයා (Turbo)")
-st.caption("Cached Multi-Tab Sheets, OCR PDFs, Excel/CSV, Websites & Sinhala Voice")
+st.caption("Built-in Code Data, Multi-Tab Sheets, OCR PDFs, Excel/CSV, Websites & Sinhala Voice")
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("PDF ගොනු", f"{len(reg_active['pdfs'])} ගොනු")
