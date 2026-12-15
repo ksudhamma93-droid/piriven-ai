@@ -39,13 +39,13 @@ for d in [PDF_DIR, TABLE_DIR, WEB_DIR, IMG_DIR, VID_DIR, OCR_CACHE_DIR]:
 
 st.set_page_config(
     page_title="පිරිවෙන් AI",
-    page_icon="✦",
+    page_icon="🤖",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
 
 # ==========================================
-# Clean Gemini-Style Mobile App CSS (No Indented Code Blocks)
+# Clean Gemini-Style Mobile App CSS
 # ==========================================
 st.markdown(
 """
@@ -978,20 +978,20 @@ def find_matching_attachments(query: str, reply: str, reg: dict, img_description
 
     matched_imgs = []
     for im in reg.get("images", []):
-        if not os.path.exists(im["path"]):
+        if not os.path.isfile(im.get("path", "")):
             continue
-        haystack = (im["orig_name"] + " " + img_descriptions.get(im["id"], "")).lower()
+        haystack = (im.get("orig_name", "") + " " + img_descriptions.get(im.get("id", ""), "")).lower()
         score = sum(1 for tok in tokens if tok in haystack)
-        name_hit = any(tok in im["orig_name"].lower() for tok in q_tokens)
+        name_hit = any(tok in im.get("orig_name", "").lower() for tok in q_tokens)
         if name_hit or score >= 2 or (len(q_tokens) == 1 and q_tokens[0] in haystack):
             matched_imgs.append((score, im))
     matched_imgs.sort(key=lambda x: x[0], reverse=True)
 
     matched_pdfs = []
     for pf in reg.get("pdfs", []):
-        if not os.path.exists(pf["path"]):
+        if not os.path.isfile(pf.get("path", "")):
             continue
-        haystack = (pf["orig_name"] + " " + pdf_texts.get(pf["id"], "")).lower()
+        haystack = (pf.get("orig_name", "") + " " + pdf_texts.get(pf.get("id", ""), "")).lower()
         score = sum(1 for tok in tokens if tok in haystack)
         if score >= 1:
             matched_pdfs.append((score, pf))
@@ -1000,9 +1000,9 @@ def find_matching_attachments(query: str, reply: str, reg: dict, img_description
     matched_vids = []
     wants_video = any(w in (query or "").lower() for w in ["video", "වීඩියෝ", "විඩියෝ", "clip", "youtube"])
     for vd in reg.get("videos", []):
-        if vd.get("type") == "file" and not os.path.exists(vd.get("path", "")):
+        if vd.get("type") == "file" and not os.path.isfile(vd.get("path", "")):
             continue
-        haystack = (vd.get("orig_name", "") + " " + vid_descriptions.get(vd["id"], "")).lower()
+        haystack = (vd.get("orig_name", "") + " " + vid_descriptions.get(vd.get("id", ""), "")).lower()
         score = sum(1 for tok in tokens if tok in haystack)
         if score >= 1 or (wants_video and len(reg.get("videos", [])) <= 3):
             matched_vids.append((score, vd))
@@ -1057,7 +1057,7 @@ def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -
 api_key = _get_secret("GEMINI_API_KEY", "")
 
 with st.sidebar:
-    st.markdown("### ✦ පිරිවෙන් AI Menu")
+    st.markdown("### 🤖 පිරිවෙන් AI Menu")
     if api_key:
         st.success("AI සක්‍රියයි")
     else:
@@ -1203,7 +1203,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
     table_frames: list[pd.DataFrame] = []
 
     def _job_image(im: dict):
-        if not os.path.exists(im["path"]):
+        if not os.path.isfile(im.get("path", "")):
             return None
         with open(im["path"], "rb") as f:
             raw = f.read()
@@ -1211,7 +1211,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
         return ("img", im, desc)
 
     def _job_video(vd: dict):
-        if vd.get("type") == "file" and os.path.exists(vd.get("path", "")):
+        if vd.get("type") == "file" and os.path.isfile(vd.get("path", "")):
             with open(vd["path"], "rb") as f:
                 raw = f.read()
             desc = describe_video_disk_cached(raw, vd.get("mime", "video/mp4"), api_key) if api_key else ""
@@ -1221,7 +1221,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
         return None
 
     def _job_pdf(p: dict):
-        if not os.path.exists(p["path"]):
+        if not os.path.isfile(p.get("path", "")):
             return None
         with open(p["path"], "rb") as f:
             txt, _ = read_pdf_bytes_fast(f.read(), api_key)
@@ -1290,7 +1290,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
             text_sources.append((f"Website: {w['title']}", w_txt))
 
     for t in reg.get("tables", []):
-        if os.path.exists(t["path"]):
+        if os.path.isfile(t.get("path", "")):
             for tf in read_table_file_cached(t["path"], t["orig_name"], os.path.getmtime(t["path"])):
                 table_frames.append(tf)
 
@@ -1382,7 +1382,7 @@ if "pending_report" not in st.session_state:
 
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav", attached_files=None):
     if not api_key:
-        st.warning("ඉහළ වම් කෙළවරේ (`>`) Menu එක ඔබා Gemini API Key එක දෙන්න.")
+        st.warning("ඉහළ වම් කෙළවරේ Menu එක ඔබා Gemini API Key එක දෙන්න.")
         return
 
     if user_text and st.session_state.get("pending_report") and is_affirmative_pdf_reply(user_text):
@@ -1394,7 +1394,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
             {
                 "q": user_text.strip(),
                 "a": reply_msg,
-                "mp3": mp3_bytes,
+                "mp3": mp3_bytes if isinstance(mp3_bytes, (bytes, bytearray)) and len(mp3_bytes) > 0 else b"",
                 "images": [],
                 "pdfs": [],
                 "videos": [],
@@ -1408,8 +1408,8 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
     contents = []
     for msg in st.session_state.messages[-4:]:
-        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=msg["q"])]))
-        contents.append(types.Content(role="model", parts=[types.Part.from_text(text=msg["a"])]))
+        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=str(msg.get("q", "")))]))
+        contents.append(types.Content(role="model", parts=[types.Part.from_text(text=str(msg.get("a", "")))]))
 
     current_parts = []
     attached_names = []
@@ -1418,7 +1418,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
             raw_af = af.getvalue()
             mime_af = af.type or "application/octet-stream"
             attached_names.append(af.name)
-            if mime_af.startswith(("image/", "application/pdf", "audio/", "video/")):
+            if raw_af and mime_af.startswith(("image/", "application/pdf", "audio/", "video/")):
                 current_parts.append(types.Part.from_bytes(data=raw_af, mime_type=mime_af))
 
     if audio_bytes:
@@ -1435,28 +1435,22 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     targeted_hits = deep_keyword_search(user_text, df_combined_tables, all_text_sources)
     sys_prompt = build_system_instruction(targeted_hits)
 
-    display_q = user_text.strip() if user_text and user_text.strip() else ("📎 " + ", ".join(attached_names) if attached_names else "🎙️ [කටහඬ ප්‍රශ්නය]")
+    display_q = (
+        user_text.strip()
+        if user_text and user_text.strip()
+        else ("📎 " + ", ".join(attached_names) if attached_names else "🎙️ [කටහඬ ප්‍රශ්නය]")
+    )
 
-    with st.chat_message("user", avatar="👤"):
-        st.write(display_q)
-
-    with st.chat_message("assistant", avatar="✦"):
-        placeholder = st.empty()
-        full_reply = ""
-        try:
-            for chunk in client.models.generate_content_stream(
-                model=MODEL_NAME,
-                contents=contents,
-                config=types.GenerateContentConfig(system_instruction=sys_prompt, temperature=0.1),
-            ):
-                if chunk.text:
-                    full_reply += chunk.text
-                    placeholder.markdown(full_reply + " ▌")
-            reply = full_reply.strip() or "පිළිතුරක් සකස් කළ නොහැකි විය."
-            placeholder.markdown(reply)
-        except Exception as e:
-            st.error(f"දෝෂයක්: {e}")
-            return
+    try:
+        resp = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=contents,
+            config=types.GenerateContentConfig(system_instruction=sys_prompt, temperature=0.1),
+        )
+        reply = (resp.text or "").strip() or "පිළිතුරක් සකස් කළ නොහැකි විය."
+    except Exception as e:
+        st.error(f"දෝෂයක්: {e}")
+        return
 
     report_triggers = ["වාර්තා", "වාර්තාව", "සාරාංශ", "ලැයිස්තු", "report", "summary", "pdf ගොනුවක් ලෙස"]
     if any(k in (user_text or "").lower() or k in reply.lower() for k in report_triggers):
@@ -1480,7 +1474,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
         {
             "q": display_q,
             "a": reply,
-            "mp3": mp3_bytes,
+            "mp3": mp3_bytes if isinstance(mp3_bytes, (bytes, bytearray)) and len(mp3_bytes) > 0 else b"",
             "images": matched["images"],
             "pdfs": matched["pdfs"],
             "videos": matched["videos"],
@@ -1525,10 +1519,10 @@ if not st.session_state.messages:
 for idx, item in enumerate(st.session_state.messages):
     with st.chat_message("user", avatar="👤"):
         st.write(item["q"])
-    with st.chat_message("assistant", avatar="✦"):
+    with st.chat_message("assistant", avatar="🤖"):
         st.write(item["a"])
 
-        if item.get("generated_pdf"):
+        if item.get("generated_pdf") and item["generated_pdf"].get("bytes"):
             gpdf = item["generated_pdf"]
             st.download_button(
                 "📥 PDF වාර්තාව බාගත කරන්න",
@@ -1539,38 +1533,65 @@ for idx, item in enumerate(st.session_state.messages):
             )
 
         if item.get("images"):
-            st.caption("🖼️ අදාළ ඡායාරූප:")
-            img_cols = st.columns(min(2, len(item["images"])))
-            for i_col, im_obj in zip(img_cols, item["images"]):
-                if os.path.exists(im_obj["path"]):
+            valid_imgs = []
+            for im_obj in item["images"]:
+                p = im_obj.get("path", "")
+                if p and os.path.isfile(p):
+                    try:
+                        with open(p, "rb") as f_img:
+                            b_img = f_img.read()
+                        if b_img:
+                            valid_imgs.append((im_obj.get("orig_name", "Image"), b_img))
+                    except Exception:
+                        pass
+            if valid_imgs:
+                st.caption("🖼️ අදාළ ඡායාරූප:")
+                img_cols = st.columns(min(2, len(valid_imgs)))
+                for i_col, (im_name, im_bytes) in zip(img_cols, valid_imgs):
                     with i_col:
-                        st.image(im_obj["path"], caption=im_obj["orig_name"], use_container_width=True)
+                        st.image(im_bytes, caption=im_name, use_container_width=True)
 
         if item.get("videos"):
-            st.caption("🎬 අදාළ වීඩියෝ:")
             for vd_obj in item["videos"]:
-                st.write(f"**{vd_obj['orig_name']}**")
-                if vd_obj.get("type") == "file" and os.path.exists(vd_obj.get("path", "")):
-                    st.video(vd_obj["path"])
+                st.write(f"**{vd_obj.get('orig_name', 'Video')}**")
+                p = vd_obj.get("path", "")
+                if vd_obj.get("type") == "file" and p and os.path.isfile(p):
+                    try:
+                        with open(p, "rb") as f_vid:
+                            b_vid = f_vid.read()
+                        if b_vid:
+                            st.video(b_vid)
+                    except Exception:
+                        pass
                 elif vd_obj.get("url"):
-                    st.video(vd_obj["url"])
+                    try:
+                        st.video(vd_obj["url"])
+                    except Exception:
+                        pass
 
         if item.get("pdfs"):
-            st.caption("📄 අදාළ PDF:")
             for pf_obj in item["pdfs"]:
-                if os.path.exists(pf_obj["path"]):
-                    with open(pf_obj["path"], "rb") as pf_f:
-                        pdf_bytes_dl = pf_f.read()
-                    st.download_button(
-                        f"📥 {pf_obj['orig_name']}",
-                        data=pdf_bytes_dl,
-                        file_name=pf_obj["orig_name"],
-                        mime="application/pdf",
-                        key=f"dl_pdf_{idx}_{pf_obj['id']}",
-                    )
+                p = pf_obj.get("path", "")
+                if p and os.path.isfile(p):
+                    try:
+                        with open(p, "rb") as pf_f:
+                            pdf_bytes_dl = pf_f.read()
+                        if pdf_bytes_dl:
+                            st.download_button(
+                                f"📥 {pf_obj.get('orig_name', 'Document.pdf')}",
+                                data=pdf_bytes_dl,
+                                file_name=pf_obj.get("orig_name", "Document.pdf"),
+                                mime="application/pdf",
+                                key=f"dl_pdf_{idx}_{pf_obj.get('id', idx)}",
+                            )
+                    except Exception:
+                        pass
 
-        if item.get("mp3"):
-            st.audio(item["mp3"], format="audio/mp3", autoplay=(idx == len(st.session_state.messages) - 1))
+        if item.get("mp3") and len(item["mp3"]) > 0:
+            try:
+                st.audio(item["mp3"], format="audio/mp3", autoplay=False)
+            except Exception:
+                pass
 
 if st.session_state.messages:
     if st.button("✦ නව සංවාදයක් (New Chat)", use_container_width=True):
