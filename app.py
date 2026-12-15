@@ -674,7 +674,7 @@ def delete_website_item(item_id: str) -> None:
 # ==========================================
 # Image / PDF OCR & Parallel Loaders (Turbo)
 # ==========================================
-@st.cache_data(show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def describe_image_cached(img_bytes: bytes, mime_type: str, api_key: str) -> str:
     if not img_bytes or not api_key:
         return ""
@@ -733,7 +733,7 @@ def ocr_pdf_with_gemini(file_bytes: bytes, api_key: str) -> str:
     return extracted
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def read_pdf_bytes(file_bytes: bytes, api_key: str = "") -> tuple[str, str]:
     if not file_bytes:
         return "", "හිස් ගොනුවකි"
@@ -819,7 +819,7 @@ def normalize_table_df(df: pd.DataFrame, source_label: str) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def read_table_file_cached(file_path: str, orig_name: str, mtime: float) -> list[pd.DataFrame]:
     _ = mtime
     if not os.path.exists(file_path):
@@ -889,7 +889,7 @@ def _parse_gviz_json_df(raw_text: str) -> pd.DataFrame:
     return pd.DataFrame(parsed_rows)
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def _discover_gsheet_tabs_cached(sheet_id: str) -> list[tuple[str, str]]:
     headers = {
         "User-Agent": (
@@ -978,7 +978,7 @@ def _fetch_single_gsheet_tab(sheet_id: str, tab_title: str, gid: str) -> pd.Data
     return pd.DataFrame()
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def load_gsheet_df(url: str, title: str) -> tuple[pd.DataFrame, str]:
     if not url or "docs.google.com/spreadsheets" not in url:
         return pd.DataFrame(), "වලංගු නොවන URL"
@@ -990,13 +990,11 @@ def load_gsheet_df(url: str, title: str) -> tuple[pd.DataFrame, str]:
     m_gid = re.search(r"gid=(\d+)", url)
     explicit_gid = m_gid.group(1) if m_gid else None
 
-    discovered_tabs = _discover_gsheet_tabs_cached(sheet_id)
-    if discovered_tabs:
-        tab_targets = discovered_tabs
-    elif explicit_gid is not None:
+    if explicit_gid is not None:
         tab_targets = [(f"Tab (gid={explicit_gid})", explicit_gid)]
     else:
-        tab_targets = [("Sheet1", "0")]
+        discovered_tabs = _discover_gsheet_tabs_cached(sheet_id)
+        tab_targets = discovered_tabs if discovered_tabs else [("Sheet1", "0")]
 
     loaded_frames: list[pd.DataFrame] = []
     loaded_tab_names: list[str] = []
@@ -1033,7 +1031,7 @@ def build_table_analytics(frames: list[pd.DataFrame]) -> str:
     for df in frames:
         if "Source" in df.columns and not df.empty:
             for src, sub_df in df.groupby("Source", sort=False):
-                cols = [c for c in sub_df.columns if c != "Source"]
+                cols = [c for c in sub_df.columns if c not in ("Source", "_search_blob")]
                 line = f"• {src}: මුළු පේළි {len(sub_df)} | තීරු: {', '.join(map(str, cols))}"
                 num_stats = []
                 for col in cols:
@@ -1062,17 +1060,25 @@ def deep_keyword_search(query: str, df_all: pd.DataFrame, text_sources: list[tup
 
     if not df_all.empty:
         safe_df = df_all.reset_index(drop=True)
-        row_strings = safe_df.apply(
-            lambda r: " | ".join("" if pd.isna(v) else str(v) for v in r.tolist()),
-            axis=1,
-        )
-        row_lower = row_strings.str.lower()
+        if "_search_blob" in safe_df.columns:
+            row_lower = safe_df["_search_blob"].astype(str)
+        else:
+            row_lower = (
+                safe_df.fillna("")
+                .astype(str)
+                .agg(" | ".join, axis=1)
+                .str.lower()
+            )
+
         scores = pd.Series(0, index=safe_df.index, dtype="int64")
         for tok in tokens:
             scores += row_lower.str.contains(re.escape(tok), regex=True, na=False).astype("int64")
-        matched_df = safe_df[scores > 0].copy()
-        if not matched_df.empty:
-            matched_df["_score"] = scores[scores > 0]
+
+        matched_mask = scores > 0
+        if matched_mask.any():
+            drop_cols = [c for c in ["_score", "_search_blob"] if c in safe_df.columns]
+            matched_df = safe_df.loc[matched_mask].drop(columns=drop_cols).copy()
+            matched_df["_score"] = scores.loc[matched_mask]
             matched_df = matched_df.sort_values(by="_score", ascending=False).drop(columns=["_score"]).head(100)
             hits.append("=== ප්‍රශ්නයට සෘජුව ගැළපෙන වගු පේළි (Exact Table Matches) ===\n" + matched_df.to_csv(index=False))
 
@@ -1147,7 +1153,7 @@ async def _synth_mp3_bytes(text: str, voice: str, rate: str, pitch: str) -> byte
     return buf.getvalue()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -> bytes:
     try:
         return asyncio.run(asyncio.wait_for(_synth_mp3_bytes(text, voice, rate, pitch), timeout=15))
@@ -1358,7 +1364,7 @@ with st.sidebar:
 # ==========================================
 # Parallel Cached Knowledge Assembly (Turbo)
 # ==========================================
-@st.cache_data(ttl=180, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False)
 def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
     reg = json.loads(reg_json)
     docs_chunks = []
@@ -1457,9 +1463,22 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
                     table_frames.append(sdf)
 
     df_combined = pd.concat(table_frames, ignore_index=True) if table_frames else pd.DataFrame()
+    if not df_combined.empty:
+        df_combined["_search_blob"] = (
+            df_combined.fillna("")
+            .astype(str)
+            .agg(" | ".join, axis=1)
+            .str.lower()
+        )
+
     analytics_summary = build_table_analytics(table_frames)
 
-    sample_table_csv = df_combined.head(500).to_csv(index=False) if not df_combined.empty else ""
+    if not df_combined.empty:
+        sample_cols = [c for c in df_combined.columns if c != "_search_blob"]
+        sample_table_csv = df_combined[sample_cols].head(80).to_csv(index=False)
+    else:
+        sample_table_csv = ""
+
     notes_section = f"\n[අතිරේක සටහන්]: {notes_txt.strip()}" if notes_txt.strip() else ""
 
     return {
@@ -1498,7 +1517,7 @@ def build_system_instruction(targeted_matches: str = "") -> str:
 === වගු සහ Google Sheets සාරාංශය ===
 {kb["analytics_summary"] or "වගු සාරාංශ නැත."}
 
-=== වගු දත්ත (පේළි 500 දක්වා) ===
+=== වගු දත්ත (පේළි 80 දක්වා) ===
 {kb["sample_table_csv"] or "වගු / විභාග වාර්තා ගබඩා කර නැත."}
 
 === ලිපි ලේඛන සහ සටහන් ===
@@ -1653,7 +1672,8 @@ with st.expander("🔗 Browser Share & සියලුම දත්ත පරී
         for w in reg_active["websites"]:
             st.write(f"- 🌐 **{w['title']}** ({w.get('chars', 0)} අකුරු)")
         if not df_combined_tables.empty:
-            st.dataframe(df_combined_tables.head(30), use_container_width=True)
+            preview_cols = [c for c in df_combined_tables.columns if c != "_search_blob"]
+            st.dataframe(df_combined_tables[preview_cols].head(30), use_container_width=True)
 
 # Chat History with Photos & PDFs in Reply
 for idx, item in enumerate(st.session_state.messages):
