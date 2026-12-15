@@ -4,6 +4,8 @@ import re
 import json
 import glob
 import uuid
+import zlib
+import base64
 import hashlib
 import asyncio
 from urllib.parse import quote
@@ -17,35 +19,6 @@ from google import genai
 from google.genai import types
 
 MODEL_NAME = "gemini-3.5-flash-lite"
-
-# ==========================================
-# Code ඇතුළතම ස්ථිරව තබන දත්ත
-# (කිසිදු Token / Upload එකක් නැතිව ඕනෑම Browser එකකින් පෙනේ)
-# ==========================================
-DEFAULT_SHEETS = [
-    # උදාහරණයක් ලෙස (ඔබේ URLs මෙහි යොදන්න):
-    # {"title": "වාර විභාග ලකුණු", "url": "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit"},
-]
-
-DEFAULT_WEBSITES = [
-    # උදාහරණයක් ලෙස (ඔබේ Website URLs මෙහි යොදන්න):
-    # {"title": "පිරිවෙන් නිවේදන", "url": "https://example.com/page"},
-]
-
-DEFAULT_NOTES = """
-පිරිවෙන් කාර්යාලයේ වැදගත් සටහන්, දුරකථන අංක හෝ නිවේදන මෙහි ලියන්න.
-""".strip()
-
-EMBEDDED_DOCS_TEXT = """
-[ලේඛනය 1: චක්‍රලේඛ / ලිපි ලේඛන සටහන්]
-මෙහි PDF ලේඛනවල ඇති ප්‍රධාන කරුණු හෝ පෙළ කෙලින්ම paste කර තැබිය හැක.
-""".strip()
-
-EMBEDDED_PROGRAMS_TEXT = """
-[වැඩසටහන් / කාලසටහන්]
-මෙහි වැඩසටහන් හෝ කාලසටහන් විස්තර කෙලින්ම paste කර තැබිය හැක.
-""".strip()
-
 
 STORAGE_DIR = "stored_data"
 PDF_DIR = os.path.join(STORAGE_DIR, "pdfs")
@@ -93,7 +66,107 @@ def _make_unique_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ==========================================
-# Persistent Storage + Built-in Defaults
+# Portable Data Pack (No GitHub Edit Needed)
+# ==========================================
+def pack_data_token(reg: dict, notes_txt: str) -> str:
+    compact_sites = []
+    for w in reg.get("websites", []):
+        compact_sites.append(
+            {
+                "title": w.get("title", ""),
+                "url": w.get("url", ""),
+            }
+        )
+    compact_sheets = [
+        {"title": s.get("title", ""), "url": s.get("url", "")}
+        for s in reg.get("sheets", [])
+    ]
+    payload = {
+        "s": compact_sheets,
+        "w": compact_sites,
+        "n": notes_txt or "",
+    }
+    raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(raw_bytes, level=9)
+    return base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+
+
+def unpack_data_token(token: str) -> dict | None:
+    if not token or not isinstance(token, str):
+        return None
+    try:
+        padded = token.strip() + "=" * ((4 - len(token.strip()) % 4) % 4)
+        decompressed = zlib.decompress(base64.urlsafe_b64decode(padded.encode("ascii")))
+        parsed = json.loads(decompressed.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            return None
+        return {
+            "sheets": parsed.get("s", []),
+            "websites": parsed.get("w", []),
+            "notes": parsed.get("n", ""),
+        }
+    except Exception:
+        return None
+
+
+def apply_unpacked_data_to_storage(unpacked: dict) -> None:
+    reg = load_registry_raw()
+    existing_sheet_ids = {extract_sheet_id(s.get("url", "")) for s in reg["sheets"]}
+    for s in unpacked.get("sheets", []):
+        u = (s.get("url") or "").strip()
+        if u and "docs.google.com/spreadsheets" in u:
+            sid = extract_sheet_id(u)
+            if sid not in existing_sheet_ids:
+                reg["sheets"].append(
+                    {
+                        "id": f"sht_{uuid.uuid4().hex[:8]}",
+                        "title": (s.get("title") or "Google Sheet").strip(),
+                        "url": u,
+                    }
+                )
+                existing_sheet_ids.add(sid)
+
+    existing_web_urls = {(w.get("url") or "").strip() for w in reg["websites"]}
+    for w in unpacked.get("websites", []):
+        u = (w.get("url") or "").strip()
+        if u:
+            if not u.startswith(("http://", "https://")):
+                u = "https://" + u
+            if u not in existing_web_urls:
+                ok, fetched_title, content = scan_website_url(u)
+                reg["websites"].append(
+                    {
+                        "id": f"web_{uuid.uuid4().hex[:8]}",
+                        "title": (w.get("title") or fetched_title).strip(),
+                        "url": u,
+                        "chars": len(content) if ok else 0,
+                        "content": content if ok else "",
+                    }
+                )
+                existing_web_urls.add(u)
+
+    save_registry_raw(reg)
+
+    incoming_notes = (unpacked.get("notes") or "").strip()
+    if incoming_notes:
+        current_notes = load_notes_text().strip()
+        if not current_notes:
+            save_notes_text(incoming_notes)
+        elif incoming_notes not in current_notes:
+            save_notes_text(current_notes + "\n\n" + incoming_notes)
+
+
+def sync_token_to_url(reg: dict, notes_txt: str) -> str:
+    token = pack_data_token(reg, notes_txt)
+    try:
+        st.query_params["d"] = token
+    except Exception:
+        pass
+    return token
+
+
+# ==========================================
+# Persistent Storage Registry (Save/Delete)
 # ==========================================
 def load_notes_text() -> str:
     if os.path.exists(NOTES_FILE):
@@ -102,7 +175,7 @@ def load_notes_text() -> str:
                 return f.read()
         except Exception:
             pass
-    return DEFAULT_NOTES
+    return ""
 
 
 def save_notes_text(txt: str) -> None:
@@ -110,41 +183,7 @@ def save_notes_text(txt: str) -> None:
         f.write(txt or "")
 
 
-def _build_default_registry() -> dict:
-    sheets = []
-    for idx, s in enumerate(DEFAULT_SHEETS, start=1):
-        u = (s.get("url") or "").strip()
-        if u and "docs.google.com/spreadsheets" in u:
-            sheets.append(
-                {
-                    "id": f"sht_def_{idx}",
-                    "title": (s.get("title") or f"Default Sheet #{idx}").strip(),
-                    "url": u,
-                }
-            )
-
-    websites = []
-    for idx, w in enumerate(DEFAULT_WEBSITES, start=1):
-        u = (w.get("url") or "").strip()
-        if u:
-            if not u.startswith(("http://", "https://")):
-                u = "https://" + u
-            ok, fetched_title, content = scan_website_url(u)
-            if ok:
-                websites.append(
-                    {
-                        "id": f"web_def_{idx}",
-                        "title": (w.get("title") or fetched_title).strip(),
-                        "url": u,
-                        "chars": len(content),
-                        "content": content,
-                    }
-                )
-
-    return {"pdfs": [], "tables": [], "sheets": sheets, "websites": websites}
-
-
-def load_registry() -> dict:
+def load_registry_raw() -> dict:
     if os.path.exists(REGISTRY_FILE):
         try:
             with open(REGISTRY_FILE, "r", encoding="utf-8") as f:
@@ -157,23 +196,30 @@ def load_registry() -> dict:
                 }
         except Exception:
             pass
-
-    reg = _build_default_registry()
-    save_registry(reg)
-    if not os.path.exists(NOTES_FILE):
-        save_notes_text(DEFAULT_NOTES)
-    return reg
+    return {"pdfs": [], "tables": [], "sheets": [], "websites": []}
 
 
-def save_registry(reg: dict) -> None:
+def save_registry_raw(reg: dict) -> None:
     with open(REGISTRY_FILE, "w", encoding="utf-8") as f:
         json.dump(reg, f, ensure_ascii=False, indent=2)
 
 
-def restore_defaults() -> None:
-    reg = _build_default_registry()
-    save_registry(reg)
-    save_notes_text(DEFAULT_NOTES)
+def load_registry() -> dict:
+    return load_registry_raw()
+
+
+def save_registry(reg: dict) -> None:
+    save_registry_raw(reg)
+    sync_token_to_url(reg, load_notes_text())
+
+
+if "url_data_applied" not in st.session_state:
+    st.session_state["url_data_applied"] = True
+    qp_token = st.query_params.get("d", "")
+    if qp_token:
+        unpacked_qp = unpack_data_token(str(qp_token))
+        if unpacked_qp:
+            apply_unpacked_data_to_storage(unpacked_qp)
 
 
 def safe_filename(name: str) -> str:
@@ -183,14 +229,14 @@ def safe_filename(name: str) -> str:
 
 
 def save_uploaded_pdf(uploaded_file, category: str) -> dict:
-    reg = load_registry()
+    reg = load_registry_raw()
     raw = uploaded_file.getvalue()
     existing = next((x for x in reg["pdfs"] if x["orig_name"] == uploaded_file.name), None)
     if existing:
         with open(existing["path"], "wb") as f:
             f.write(raw)
         existing["category"] = category
-        save_registry(reg)
+        save_registry_raw(reg)
         return existing
 
     item_id = f"pdf_{uuid.uuid4().hex[:8]}"
@@ -206,12 +252,12 @@ def save_uploaded_pdf(uploaded_file, category: str) -> dict:
         "path": disk_path,
     }
     reg["pdfs"].append(entry)
-    save_registry(reg)
+    save_registry_raw(reg)
     return entry
 
 
 def delete_pdf_item(item_id: str) -> None:
-    reg = load_registry()
+    reg = load_registry_raw()
     kept = []
     for item in reg["pdfs"]:
         if item["id"] == item_id:
@@ -223,18 +269,18 @@ def delete_pdf_item(item_id: str) -> None:
         else:
             kept.append(item)
     reg["pdfs"] = kept
-    save_registry(reg)
+    save_registry_raw(reg)
 
 
 def save_uploaded_table(uploaded_file) -> dict:
-    reg = load_registry()
+    reg = load_registry_raw()
     raw = uploaded_file.getvalue()
     ext = os.path.splitext(uploaded_file.name)[1].lower()
     existing = next((x for x in reg["tables"] if x["orig_name"] == uploaded_file.name), None)
     if existing:
         with open(existing["path"], "wb") as f:
             f.write(raw)
-        save_registry(reg)
+        save_registry_raw(reg)
         return existing
 
     item_id = f"tbl_{uuid.uuid4().hex[:8]}"
@@ -250,12 +296,12 @@ def save_uploaded_table(uploaded_file) -> dict:
         "path": disk_path,
     }
     reg["tables"].append(entry)
-    save_registry(reg)
+    save_registry_raw(reg)
     return entry
 
 
 def delete_table_item(item_id: str) -> None:
-    reg = load_registry()
+    reg = load_registry_raw()
     kept = []
     for item in reg["tables"]:
         if item["id"] == item_id:
@@ -267,7 +313,7 @@ def delete_table_item(item_id: str) -> None:
         else:
             kept.append(item)
     reg["tables"] = kept
-    save_registry(reg)
+    save_registry_raw(reg)
 
 
 def extract_sheet_id(url: str) -> str:
@@ -280,7 +326,7 @@ def add_gsheet_item(title: str, url: str) -> bool:
     if not clean_url or "docs.google.com/spreadsheets" not in clean_url:
         return False
 
-    reg = load_registry()
+    reg = load_registry_raw()
     new_id = extract_sheet_id(clean_url)
 
     for s in reg["sheets"]:
@@ -319,13 +365,13 @@ def add_bulk_gsheets(raw_lines: str) -> int:
 
 
 def delete_gsheet_item(item_id: str) -> None:
-    reg = load_registry()
+    reg = load_registry_raw()
     reg["sheets"] = [s for s in reg["sheets"] if s["id"] != item_id]
     save_registry(reg)
 
 
 def delete_all_gsheets() -> None:
-    reg = load_registry()
+    reg = load_registry_raw()
     reg["sheets"] = []
     save_registry(reg)
 
@@ -398,7 +444,7 @@ def save_scanned_website(title: str, url: str) -> tuple[bool, str]:
     if not clean_url.startswith(("http://", "https://")):
         clean_url = "https://" + clean_url
 
-    reg = load_registry()
+    reg = load_registry_raw()
     existing = next((w for w in reg["websites"] if w["url"] == clean_url), None)
     if existing:
         existing["title"] = title.strip() or fetched_title
@@ -441,7 +487,7 @@ def add_bulk_websites(raw_lines: str) -> tuple[int, list[str]]:
 
 
 def rescan_all_websites() -> tuple[int, int]:
-    reg = load_registry()
+    reg = load_registry_raw()
     ok_cnt = 0
     fail_cnt = 0
     for w in reg["websites"]:
@@ -454,7 +500,7 @@ def rescan_all_websites() -> tuple[int, int]:
 
 
 def delete_website_item(item_id: str) -> None:
-    reg = load_registry()
+    reg = load_registry_raw()
     reg["websites"] = [w for w in reg["websites"] if w["id"] != item_id]
     save_registry(reg)
 
@@ -886,7 +932,7 @@ def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -
 api_key = _get_secret("GEMINI_API_KEY", "")
 
 with st.sidebar:
-    st.header("🔑 පාලනය සහ දත්ත")
+    st.header("🔑 පාලනය සහ Browser Share")
     if api_key:
         st.success("Gemini API Key සක්‍රියයි (Secrets)")
     else:
@@ -901,12 +947,6 @@ with st.sidebar:
         st.cache_data.clear()
         ok_w, _ = rescan_all_websites()
         st.success(f"Cache නැවුම් කරන ලදී. (Websites {ok_w} ස්කෑන් විය)")
-        st.rerun()
-
-    if st.button("📌 Built-in Default දත්ත නැවත Load කරන්න"):
-        restore_defaults()
-        st.cache_data.clear()
-        st.success("Default Sheets, Websites සහ සටහන් නැවත load කරන ලදී.")
         st.rerun()
 
     st.divider()
@@ -1030,10 +1070,11 @@ with st.sidebar:
     )
     if notes_box != load_notes_text():
         save_notes_text(notes_box)
+        sync_token_to_url(load_registry_raw(), notes_box)
 
     st.divider()
     st.header("🗑️ ගබඩා කළ දත්ත මකන්න")
-    reg_now = load_registry()
+    reg_now = load_registry_raw()
 
     if reg_now["pdfs"]:
         st.caption(f"PDF ගොනු ({len(reg_now['pdfs'])}):")
@@ -1093,14 +1134,6 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
     pdf_statuses = []
     text_sources = []
 
-    if EMBEDDED_DOCS_TEXT.strip():
-        docs_chunks.append("=== Embedded Documents ===\n" + EMBEDDED_DOCS_TEXT.strip())
-        text_sources.append(("Embedded Docs", EMBEDDED_DOCS_TEXT.strip()))
-
-    if EMBEDDED_PROGRAMS_TEXT.strip():
-        prog_chunks.append("=== Embedded Programs ===\n" + EMBEDDED_PROGRAMS_TEXT.strip())
-        text_sources.append(("Embedded Programs", EMBEDDED_PROGRAMS_TEXT.strip()))
-
     for p in reg.get("pdfs", []):
         if os.path.exists(p["path"]):
             with open(p["path"], "rb") as f:
@@ -1114,7 +1147,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
                 else:
                     docs_chunks.append(block)
 
-    if not any(x[0].startswith(("PDF:", "Local PDF:")) for x in text_sources):
+    if not docs_chunks:
         for lp in sorted(glob.glob("*.pdf")):
             with open(lp, "rb") as f:
                 txt, p_stat = read_pdf_bytes(f.read(), api_key)
@@ -1126,9 +1159,10 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
     web_chunks = []
     for w in reg.get("websites", []):
         w_txt = (w.get("content") or "").strip()
-        if not w_txt and w.get("path") and os.path.exists(w["path"]):
-            with open(w["path"], "r", encoding="utf-8") as f:
-                w_txt = f.read().strip()
+        if not w_txt and w.get("url"):
+            ok, _, scanned_txt = scan_website_url(w["url"])
+            if ok:
+                w_txt = scanned_txt
         if w_txt:
             web_chunks.append(f"=== Website: {w['title']} ({w['url']}) ===\n{w_txt[:20000]}")
             text_sources.append((f"Website: {w['title']}", w_txt))
@@ -1168,7 +1202,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
     }
 
 
-reg_active = load_registry()
+reg_active = load_registry_raw()
 kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_box)
 df_combined_tables: pd.DataFrame = kb["df_combined"]
 all_text_sources: list[tuple[str, str]] = kb["text_sources"]
@@ -1260,13 +1294,31 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 # Main UI
 # ==========================================
 st.title("⚡ පිරිවෙන් කාර්යාල සංවාද සහායකයා (Turbo)")
-st.caption("Built-in Code Data, Multi-Tab Sheets, OCR PDFs, Excel/CSV, Websites & Sinhala Voice")
+st.caption("No-GitHub-Edit Browser Link Sync, Multi-Tab Sheets, OCR PDFs, Excel/CSV, Websites & Sinhala Voice")
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("PDF ගොනු", f"{len(reg_active['pdfs'])} ගොනු")
 m2.metric("Excel / CSV ගොනු", f"{len(reg_active['tables'])} ගොනු")
 m3.metric("Google Sheets / වගු පේළි", f"{len(reg_active['sheets'])} / {kb['total_rows']}")
 m4.metric("ස්කෑන් කළ Websites", f"{len(reg_active['websites'])} පිටු")
+
+current_token = pack_data_token(reg_active, notes_box)
+share_url = f"https://piriven-ai-fnsmdqugwo26ygxcpavmng.streamlit.app/?d={current_token}"
+
+with st.expander("🔗 වෙනත් Browser වලට දත්ත ගෙන යන Link / Code (GitHub අවශ්‍ය නැත)"):
+    st.write("දත්ත save කළ පසු, වෙනත් browser එකකින් හෝ phone එකෙන් පහත link එක open කරන්න:")
+    st.code(share_url, language="text")
+    st.caption("හෝ වෙනත් browser එකක මෙම Sync Code එක paste කර Load කරන්න:")
+    paste_code = st.text_input("Sync Code paste කරන්න:", value="", key="paste_sync_code")
+    if st.button("📥 Code එකෙන් දත්ත Load කරන්න", key="btn_load_sync_code"):
+        unpacked_in = unpack_data_token(paste_code)
+        if unpacked_in:
+            apply_unpacked_data_to_storage(unpacked_in)
+            st.cache_data.clear()
+            st.success("දත්ත සාර්ථකව Load කරන ලදී!")
+            st.rerun()
+        else:
+            st.warning("වලංගු Sync Code එකක් paste කරන්න.")
 
 with st.expander("🔍 ගබඩා කළ දත්ත තත්ත්වය (Data Inspector)"):
     if kb["pdf_statuses"]:
