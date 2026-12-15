@@ -32,9 +32,135 @@ for d in [PDF_DIR, TABLE_DIR, WEB_DIR, OCR_CACHE_DIR]:
     os.makedirs(d, exist_ok=True)
 
 st.set_page_config(
-    page_title="පිරිවෙන් කාර්යාල සංවාද සහායකයා (Turbo)",
-    page_icon="⚡",
+    page_title="පිරිවෙන් AI — කාර්යාල සහායකයා",
+    page_icon="✨",
     layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+# ==========================================
+# Gemini-Inspired Modern Smart App CSS
+# ==========================================
+st.markdown(
+    """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Noto Sans Sinhala', 'Plus Jakarta Sans', sans-serif;
+}
+
+/* Main container spacing */
+.block-container {
+    max-width: 920px !important;
+    padding-top: 1.8rem !important;
+    padding-bottom: 6rem !important;
+}
+
+/* Hide default Streamlit footer & menu clutter */
+#MainMenu {visibility: hidden;}
+footer {visibility: hidden;}
+header[data-testid="stHeader"] {
+    background: transparent;
+}
+
+/* Gemini Gradient Hero Banner */
+.gemini-hero {
+    padding: 0.6rem 0 1.2rem 0;
+}
+.gemini-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, rgba(66,133,244,0.12), rgba(155,114,203,0.14));
+    color: #4285F4;
+    border: 1px solid rgba(66,133,244,0.22);
+    margin-bottom: 0.55rem;
+}
+.gemini-title {
+    font-size: 2.15rem;
+    font-weight: 700;
+    line-height: 1.25;
+    margin: 0;
+    background: linear-gradient(90deg, #4285F4 0%, #9B72CB 50%, #D96570 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+.gemini-subtitle {
+    font-size: 1.02rem;
+    opacity: 0.78;
+    margin-top: 0.35rem;
+}
+
+/* Metric Cards as Sleek Glass Pills */
+div[data-testid="stMetric"] {
+    background: rgba(128, 128, 128, 0.06);
+    border: 1px solid rgba(128, 128, 128, 0.16);
+    border-radius: 18px;
+    padding: 12px 16px;
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+div[data-testid="stMetric"]:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(66, 133, 244, 0.08);
+}
+div[data-testid="stMetricLabel"] {
+    font-size: 0.82rem !important;
+    opacity: 0.78;
+}
+div[data-testid="stMetricValue"] {
+    font-size: 1.28rem !important;
+    font-weight: 700 !important;
+}
+
+/* Chat Message Styling (Gemini Bubble Look) */
+div[data-testid="stChatMessage"] {
+    border-radius: 22px !important;
+    padding: 1rem 1.25rem !important;
+    margin-bottom: 0.85rem !important;
+    border: 1px solid rgba(128, 128, 128, 0.14);
+    background: rgba(128, 128, 128, 0.04);
+}
+
+/* Suggestion Chip Buttons */
+div.stButton > button {
+    border-radius: 999px !important;
+    border: 1px solid rgba(128, 128, 128, 0.24) !important;
+    padding: 0.45rem 1rem !important;
+    font-size: 0.88rem !important;
+    font-weight: 500 !important;
+    transition: all 0.18s ease !important;
+}
+div.stButton > button:hover {
+    border-color: #4285F4 !important;
+    background: rgba(66, 133, 244, 0.08) !important;
+    transform: translateY(-1px);
+}
+
+/* Bottom Chat Input Pill */
+div[data-testid="stChatInput"] {
+    border-radius: 28px !important;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Expander Rounded Look */
+details {
+    border-radius: 16px !important;
+    border: 1px solid rgba(128, 128, 128, 0.16) !important;
+    padding: 4px 10px;
+}
+
+@media (max-width: 640px) {
+    .gemini-title { font-size: 1.65rem; }
+    .block-container { padding-top: 1.1rem !important; }
+}
+</style>
+""",
+    unsafe_allow_html=True,
 )
 
 for k in ["k_docs", "k_prog", "k_tbl"]:
@@ -65,18 +191,78 @@ def _make_unique_columns(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def extract_sheet_id(url: str) -> str:
+    m_id = re.search(r"/d/([a-zA-Z0-9-_]+)", url or "")
+    return m_id.group(1) if m_id else (url or "").strip()
+
+
+# ==========================================
+# Website Scanner Helper
+# ==========================================
+def scan_website_url(url: str) -> tuple[bool, str, str]:
+    clean_url = (url or "").strip()
+    if not clean_url:
+        return False, "", "URL හිස්ය."
+    if not clean_url.startswith(("http://", "https://")):
+        clean_url = "https://" + clean_url
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+        )
+    }
+    try:
+        resp = requests.get(clean_url, headers=headers, timeout=12)
+        resp.raise_for_status()
+        resp.encoding = resp.apparent_encoding or resp.encoding or "utf-8"
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        for tag in soup(["script", "style", "noscript", "svg"]):
+            tag.decompose()
+
+        page_title = soup.title.string.strip() if soup.title and soup.title.string else clean_url
+
+        table_blocks = []
+        for idx, tbl in enumerate(soup.find_all("table"), start=1):
+            rows_txt = []
+            for tr in tbl.find_all("tr"):
+                cells = [" ".join(td.get_text(" ", strip=True).split()) for td in tr.find_all(["th", "td"])]
+                if any(cells):
+                    rows_txt.append(" | ".join(cells))
+            if rows_txt:
+                table_blocks.append(f"[HTML වගුව {idx}]\n" + "\n".join(rows_txt))
+
+        main_container = soup.body or soup
+        raw_lines = []
+        for line in main_container.get_text("\n", strip=True).splitlines():
+            cleaned_line = " ".join(line.split())
+            if cleaned_line and len(cleaned_line) > 1:
+                raw_lines.append(cleaned_line)
+
+        dedup_lines = []
+        for ln in raw_lines:
+            if not dedup_lines or dedup_lines[-1] != ln:
+                dedup_lines.append(ln)
+
+        body_text = "\n".join(dedup_lines)
+        full_content = f"Title: {page_title}\nURL: {clean_url}\n\n{body_text}"
+        if table_blocks:
+            full_content += "\n\n=== HTML වගු ===\n" + "\n\n".join(table_blocks)
+
+        return True, page_title, full_content[:45000]
+    except Exception as e:
+        return False, clean_url, f"ස්කෑන් දෝෂය: {e}"
+
+
 # ==========================================
 # Portable Data Pack (No GitHub Edit Needed)
 # ==========================================
 def pack_data_token(reg: dict, notes_txt: str) -> str:
-    compact_sites = []
-    for w in reg.get("websites", []):
-        compact_sites.append(
-            {
-                "title": w.get("title", ""),
-                "url": w.get("url", ""),
-            }
-        )
+    compact_sites = [
+        {"title": w.get("title", ""), "url": w.get("url", "")}
+        for w in reg.get("websites", [])
+    ]
     compact_sheets = [
         {"title": s.get("title", ""), "url": s.get("url", "")}
         for s in reg.get("sheets", [])
@@ -107,6 +293,56 @@ def unpack_data_token(token: str) -> dict | None:
         }
     except Exception:
         return None
+
+
+def load_notes_text() -> str:
+    if os.path.exists(NOTES_FILE):
+        try:
+            with open(NOTES_FILE, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            pass
+    return ""
+
+
+def save_notes_text(txt: str) -> None:
+    with open(NOTES_FILE, "w", encoding="utf-8") as f:
+        f.write(txt or "")
+
+
+def load_registry_raw() -> dict:
+    if os.path.exists(REGISTRY_FILE):
+        try:
+            with open(REGISTRY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return {
+                    "pdfs": data.get("pdfs", []),
+                    "tables": data.get("tables", []),
+                    "sheets": data.get("sheets", []),
+                    "websites": data.get("websites", []),
+                }
+        except Exception:
+            pass
+    return {"pdfs": [], "tables": [], "sheets": [], "websites": []}
+
+
+def save_registry_raw(reg: dict) -> None:
+    with open(REGISTRY_FILE, "w", encoding="utf-8") as f:
+        json.dump(reg, f, ensure_ascii=False, indent=2)
+
+
+def sync_token_to_url(reg: dict, notes_txt: str) -> str:
+    token = pack_data_token(reg, notes_txt)
+    try:
+        st.query_params["d"] = token
+    except Exception:
+        pass
+    return token
+
+
+def save_registry(reg: dict) -> None:
+    save_registry_raw(reg)
+    sync_token_to_url(reg, load_notes_text())
 
 
 def apply_unpacked_data_to_storage(unpacked: dict) -> None:
@@ -154,63 +390,6 @@ def apply_unpacked_data_to_storage(unpacked: dict) -> None:
             save_notes_text(incoming_notes)
         elif incoming_notes not in current_notes:
             save_notes_text(current_notes + "\n\n" + incoming_notes)
-
-
-def sync_token_to_url(reg: dict, notes_txt: str) -> str:
-    token = pack_data_token(reg, notes_txt)
-    try:
-        st.query_params["d"] = token
-    except Exception:
-        pass
-    return token
-
-
-# ==========================================
-# Persistent Storage Registry (Save/Delete)
-# ==========================================
-def load_notes_text() -> str:
-    if os.path.exists(NOTES_FILE):
-        try:
-            with open(NOTES_FILE, "r", encoding="utf-8") as f:
-                return f.read()
-        except Exception:
-            pass
-    return ""
-
-
-def save_notes_text(txt: str) -> None:
-    with open(NOTES_FILE, "w", encoding="utf-8") as f:
-        f.write(txt or "")
-
-
-def load_registry_raw() -> dict:
-    if os.path.exists(REGISTRY_FILE):
-        try:
-            with open(REGISTRY_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return {
-                    "pdfs": data.get("pdfs", []),
-                    "tables": data.get("tables", []),
-                    "sheets": data.get("sheets", []),
-                    "websites": data.get("websites", []),
-                }
-        except Exception:
-            pass
-    return {"pdfs": [], "tables": [], "sheets": [], "websites": []}
-
-
-def save_registry_raw(reg: dict) -> None:
-    with open(REGISTRY_FILE, "w", encoding="utf-8") as f:
-        json.dump(reg, f, ensure_ascii=False, indent=2)
-
-
-def load_registry() -> dict:
-    return load_registry_raw()
-
-
-def save_registry(reg: dict) -> None:
-    save_registry_raw(reg)
-    sync_token_to_url(reg, load_notes_text())
 
 
 if "url_data_applied" not in st.session_state:
@@ -316,11 +495,6 @@ def delete_table_item(item_id: str) -> None:
     save_registry_raw(reg)
 
 
-def extract_sheet_id(url: str) -> str:
-    m_id = re.search(r"/d/([a-zA-Z0-9-_]+)", url)
-    return m_id.group(1) if m_id else url.strip()
-
-
 def add_gsheet_item(title: str, url: str) -> bool:
     clean_url = (url or "").strip()
     if not clean_url or "docs.google.com/spreadsheets" not in clean_url:
@@ -374,65 +548,6 @@ def delete_all_gsheets() -> None:
     reg = load_registry_raw()
     reg["sheets"] = []
     save_registry(reg)
-
-
-# ==========================================
-# Website Scanner & Storage
-# ==========================================
-def scan_website_url(url: str) -> tuple[bool, str, str]:
-    clean_url = (url or "").strip()
-    if not clean_url:
-        return False, "", "URL හිස්ය."
-    if not clean_url.startswith(("http://", "https://")):
-        clean_url = "https://" + clean_url
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-        )
-    }
-    try:
-        resp = requests.get(clean_url, headers=headers, timeout=12)
-        resp.raise_for_status()
-        resp.encoding = resp.apparent_encoding or resp.encoding or "utf-8"
-        soup = BeautifulSoup(resp.text, "html.parser")
-
-        for tag in soup(["script", "style", "noscript", "svg"]):
-            tag.decompose()
-
-        page_title = soup.title.string.strip() if soup.title and soup.title.string else clean_url
-
-        table_blocks = []
-        for idx, tbl in enumerate(soup.find_all("table"), start=1):
-            rows_txt = []
-            for tr in tbl.find_all("tr"):
-                cells = [" ".join(td.get_text(" ", strip=True).split()) for td in tr.find_all(["th", "td"])]
-                if any(cells):
-                    rows_txt.append(" | ".join(cells))
-            if rows_txt:
-                table_blocks.append(f"[HTML වගුව {idx}]\n" + "\n".join(rows_txt))
-
-        main_container = soup.body or soup
-        raw_lines = []
-        for line in main_container.get_text("\n", strip=True).splitlines():
-            cleaned_line = " ".join(line.split())
-            if cleaned_line and len(cleaned_line) > 1:
-                raw_lines.append(cleaned_line)
-
-        dedup_lines = []
-        for ln in raw_lines:
-            if not dedup_lines or dedup_lines[-1] != ln:
-                dedup_lines.append(ln)
-
-        body_text = "\n".join(dedup_lines)
-        full_content = f"Title: {page_title}\nURL: {clean_url}\n\n{body_text}"
-        if table_blocks:
-            full_content += "\n\n=== HTML වගු ===\n" + "\n\n".join(table_blocks)
-
-        return True, page_title, full_content[:45000]
-    except Exception as e:
-        return False, clean_url, f"ස්කෑන් දෝෂය: {e}"
 
 
 def save_scanned_website(title: str, url: str) -> tuple[bool, str]:
@@ -927,14 +1042,14 @@ def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -
 
 
 # ==========================================
-# Sidebar: API, Voice, Add & Delete Data
+# Sidebar: Data Studio & Controls
 # ==========================================
 api_key = _get_secret("GEMINI_API_KEY", "")
 
 with st.sidebar:
-    st.header("🔑 පාලනය සහ Browser Share")
+    st.markdown("### ✨ පිරිවෙන් AI Studio")
     if api_key:
-        st.success("Gemini API Key සක්‍රියයි (Secrets)")
+        st.success("Gemini AI සක්‍රියයි")
     else:
         api_key = st.text_input(
             "Gemini API Key:",
@@ -943,25 +1058,91 @@ with st.sidebar:
             placeholder="AIza...",
         ).strip()
 
-    if st.button("🔄 සියලුම Sheets සහ Websites නැවුම් කරන්න"):
+    if st.button("🔄 සියලුම දත්ත නැවුම් කරන්න", use_container_width=True):
         st.cache_data.clear()
         ok_w, _ = rescan_all_websites()
-        st.success(f"Cache නැවුම් කරන ලදී. (Websites {ok_w} ස්කෑන් විය)")
+        st.success(f"Cache නැවුම් විය (Websites {ok_w})")
         st.rerun()
 
     st.divider()
-    st.header("🎙️ කටහඬ සැකසුම්")
+    st.markdown("**🎙️ කටහඬ සැකසුම්**")
     voice_label = st.selectbox("කටහඬ:", ["සමීර (පිරිමි)", "තිලිණි (කාන්තා)"])
     voice_id = "si-LK-SameeraNeural" if "සමීර" in voice_label else "si-LK-ThiliniNeural"
     voice_pitch = "-2Hz" if "සමීර" in voice_label else "-1Hz"
     voice_rate = st.select_slider("කථන වේගය:", ["-10%", "-6%", "0%", "+5%"], value="+5%")
-    auto_speak = st.checkbox("පිළිතුර ස්වයංක්‍රීයව කටහඬින් වාදනය කරන්න", value=True)
+    auto_speak = st.checkbox("පිළිතුර කටහඬින් වාදනය කරන්න", value=True)
 
     st.divider()
-    st.header("➕ දත්ත ඇතුළත් කර ගබඩා කරන්න")
+    st.markdown("**➕ දත්ත එකතු කරන්න**")
+
+    st.markdown("**Google Sheets (සියලුම Tabs ගනී):**")
+    tab_single, tab_bulk = st.tabs(["තනි Sheet", "Sheets කිහිපයක්"])
+
+    with tab_single:
+        sheet_title_in = st.text_input("Sheet නම:", placeholder="උදා: 2026 වාර විභාග", key="s_title")
+        sheet_url_in = st.text_input("Google Sheet URL:", placeholder="https://docs.google.com/spreadsheets/d/...", key="s_url")
+        if st.button("💾 Google Sheet සුරකින්න", key="btn_save_single_sheet", use_container_width=True):
+            if add_gsheet_item(sheet_title_in, sheet_url_in):
+                st.cache_data.clear()
+                st.success("Google Sheet ගබඩා විය.")
+                st.rerun()
+            else:
+                st.warning("නිවැරදි Google Sheets URL එකක් දෙන්න.")
+
+    with tab_bulk:
+        bulk_sheets_in = st.text_area(
+            "පේළියකට එක බැගින් (නම | URL):",
+            height=90,
+            placeholder="වාර විභාග | https://docs.google.com/spreadsheets/d/...",
+            key="s_bulk",
+        )
+        if st.button("💾 Sheets සියල්ල සුරකින්න", key="btn_save_bulk_sheets", use_container_width=True):
+            count = add_bulk_gsheets(bulk_sheets_in)
+            if count > 0:
+                st.cache_data.clear()
+                st.success(f"Sheets {count} ක් ගබඩා විය.")
+                st.rerun()
+            else:
+                st.warning("වලංගු URL හමු නොවීය.")
+
+    st.markdown("**🌐 වෙබ් අඩවි (Websites):**")
+    w_tab1, w_tab2 = st.tabs(["තනි Website", "Websites කිහිපයක්"])
+    with w_tab1:
+        web_title_in = st.text_input("නම (විකල්ප):", placeholder="පිරිවෙන් නිවේදන", key="w_title")
+        web_url_in = st.text_input("Website URL:", placeholder="https://example.com", key="w_url")
+        if st.button("🌐 Scan කර සුරකින්න", key="btn_scan_one_web", use_container_width=True):
+            with st.spinner("ස්කෑන් වෙමින්..."):
+                ok, msg = save_scanned_website(web_title_in, web_url_in)
+            if ok:
+                st.success(msg)
+                st.rerun()
+            else:
+                st.error(msg)
+
+    with w_tab2:
+        bulk_web_in = st.text_area("පේළියකට එක බැගින්:", height=85, placeholder="නිවේදන | https://example.com", key="w_bulk")
+        if st.button("🌐 Websites සියල්ල Scan කරන්න", key="btn_scan_bulk_web", use_container_width=True):
+            with st.spinner("ස්කෑන් වෙමින්..."):
+                cnt, errs = add_bulk_websites(bulk_web_in)
+            if cnt > 0:
+                st.success(f"Websites {cnt} ක් ගබඩා විය.")
+            for err in errs:
+                st.warning(err)
+            if cnt > 0:
+                st.rerun()
+
+    notes_box = st.text_area(
+        "📝 කාර්යාල සටහන්:",
+        value=load_notes_text(),
+        height=85,
+        placeholder="විශේෂ නිවේදන හෝ සටහන්...",
+    )
+    if notes_box != load_notes_text():
+        save_notes_text(notes_box)
+        sync_token_to_url(load_registry_raw(), notes_box)
 
     docs_uploads = st.file_uploader(
-        "ලිපි ලේඛන / චක්‍රලේඛ (PDF - Text හෝ Scanned):",
+        "📄 ලිපි / චක්‍රලේඛ (PDF):",
         type=["pdf"],
         accept_multiple_files=True,
         key=f"up_docs_pdf_{st.session_state.k_docs}",
@@ -973,7 +1154,7 @@ with st.sidebar:
         st.rerun()
 
     prog_uploads = st.file_uploader(
-        "වැඩසටහන් / කාලසටහන් (PDF):",
+        "📅 වැඩසටහන් / කාලසටහන් (PDF):",
         type=["pdf"],
         accept_multiple_files=True,
         key=f"up_prog_pdf_{st.session_state.k_prog}",
@@ -985,7 +1166,7 @@ with st.sidebar:
         st.rerun()
 
     table_uploads = st.file_uploader(
-        "විභාග / වගු ගොනු (Excel .xlsx/.xls හෝ CSV):",
+        "📊 Excel / CSV වගු ගොනු:",
         type=["xlsx", "xls", "csv"],
         accept_multiple_files=True,
         key=f"up_tables_{st.session_state.k_tbl}",
@@ -996,135 +1177,51 @@ with st.sidebar:
         st.session_state.k_tbl += 1
         st.rerun()
 
-    st.markdown("**Google Sheets ගබඩා කරන්න (සියලුම Tabs ස්වයංක්‍රීයව ගනී):**")
-    tab_single, tab_bulk = st.tabs(["තනි Sheet එකක්", "Sheets කිහිපයක් එකවර"])
-
-    with tab_single:
-        sheet_title_in = st.text_input("Sheet නම (උදා: 2026 වාර විභාග ලකුණු):", key="s_title")
-        sheet_url_in = st.text_input(
-            "Google Sheet URL:",
-            placeholder="https://docs.google.com/spreadsheets/d/...",
-            key="s_url",
-        )
-        if st.button("💾 Google Sheet ගබඩා කරන්න", key="btn_save_single_sheet"):
-            if add_gsheet_item(sheet_title_in, sheet_url_in):
-                st.cache_data.clear()
-                st.success("Google Sheet ගබඩා කරන ලදී.")
-                st.rerun()
-            else:
-                st.warning("නිවැරදි Google Sheets URL එකක් ඇතුළත් කරන්න.")
-
-    with tab_bulk:
-        bulk_sheets_in = st.text_area(
-            "පේළියකට එක බැගින් (නම | URL හෝ URL පමණක්):",
-            height=100,
-            placeholder="වාර විභාග | https://docs.google.com/spreadsheets/d/...\nපැමිණීම | https://docs.google.com/spreadsheets/d/...",
-            key="s_bulk",
-        )
-        if st.button("💾 Google Sheets සියල්ල ගබඩා කරන්න", key="btn_save_bulk_sheets"):
-            count = add_bulk_gsheets(bulk_sheets_in)
-            if count > 0:
-                st.cache_data.clear()
-                st.success(f"Google Sheets {count} ක් ගබඩා කරන ලදී.")
-                st.rerun()
-            else:
-                st.warning("වලංගු Google Sheets URL කිසිවක් හමු නොවීය.")
-
-    st.markdown("**🌐 වෙබ් අඩවි (Websites) ස්කෑන් කර ගබඩා කරන්න:**")
-    w_tab1, w_tab2 = st.tabs(["තනි Website එකක්", "Websites කිහිපයක්"])
-
-    with w_tab1:
-        web_title_in = st.text_input("වෙබ් අඩවියේ නම (විකල්ප):", placeholder="උදා: පිරිවෙන් නිවේදන පිටුව", key="w_title")
-        web_url_in = st.text_input("Website URL:", placeholder="https://example.com/page", key="w_url")
-        if st.button("🌐 Website Scan කර ගබඩා කරන්න", key="btn_scan_one_web"):
-            with st.spinner("වෙබ් අඩවිය ස්කෑන් කරමින් පවතී..."):
-                ok, msg = save_scanned_website(web_title_in, web_url_in)
-            if ok:
-                st.success(msg)
-                st.rerun()
-            else:
-                st.error(msg)
-
-    with w_tab2:
-        bulk_web_in = st.text_area(
-            "පේළියකට එක බැගින් (නම | URL හෝ URL පමණක්):",
-            height=95,
-            placeholder="නිවේදන | https://example.com/news\nකාලසටහන | https://example.com/schedule",
-            key="w_bulk",
-        )
-        if st.button("🌐 Websites සියල්ල Scan කරන්න", key="btn_scan_bulk_web"):
-            with st.spinner("වෙබ් අඩවි ස්කෑන් කරමින් පවතී..."):
-                cnt, errs = add_bulk_websites(bulk_web_in)
-            if cnt > 0:
-                st.success(f"වෙබ් අඩවි {cnt} ක් සාර්ථකව ස්කෑන් කර ගබඩා කරන ලදී.")
-            for err in errs:
-                st.warning(err)
-            if cnt > 0:
-                st.rerun()
-
-    notes_box = st.text_area(
-        "අතිරේක කාර්යාල සටහන්:",
-        value=load_notes_text(),
-        height=85,
-        placeholder="ලිපි ලේඛන, වැඩසටහන් හෝ නිවේදන සටහන්...",
-    )
-    if notes_box != load_notes_text():
-        save_notes_text(notes_box)
-        sync_token_to_url(load_registry_raw(), notes_box)
-
     st.divider()
-    st.header("🗑️ ගබඩා කළ දත්ත මකන්න")
+    st.markdown("**🗑️ ගබඩා කළ දත්ත කළමනාකරණය**")
     reg_now = load_registry_raw()
 
-    if reg_now["pdfs"]:
-        st.caption(f"PDF ගොනු ({len(reg_now['pdfs'])}):")
-        for p in reg_now["pdfs"]:
-            c1, c2 = st.columns([4, 1])
-            tag = "ලිපි" if p.get("category") == "docs" else "වැඩසටහන්"
-            c1.write(f"📄 [{tag}] {p['orig_name']}")
-            if c2.button("❌", key=f"del_{p['id']}", help="මකන්න"):
-                delete_pdf_item(p["id"])
-                st.rerun()
-
-    if reg_now["tables"]:
-        st.caption(f"Excel / CSV ගොනු ({len(reg_now['tables'])}):")
-        for t in reg_now["tables"]:
-            c1, c2 = st.columns([4, 1])
-            c1.write(f"📊 {t['orig_name']}")
-            if c2.button("❌", key=f"del_{t['id']}", help="මකන්න"):
-                delete_table_item(t["id"])
-                st.rerun()
-
     if reg_now["sheets"]:
-        st.caption(f"Google Sheets ({len(reg_now['sheets'])}):")
         for s in reg_now["sheets"]:
             c1, c2 = st.columns([4, 1])
             c1.write(f"🔗 {s['title']}")
-            if c2.button("❌", key=f"del_{s['id']}", help="මකන්න"):
+            if c2.button("✕", key=f"del_{s['id']}"):
                 delete_gsheet_item(s["id"])
                 st.cache_data.clear()
                 st.rerun()
         if len(reg_now["sheets"]) > 1:
-            if st.button("🧹 සියලුම Google Sheets මකන්න", key="del_all_sheets"):
+            if st.button("සියලුම Sheets මකන්න", key="del_all_sheets"):
                 delete_all_gsheets()
                 st.cache_data.clear()
                 st.rerun()
 
     if reg_now["websites"]:
-        st.caption(f"ස්කෑන් කළ Websites ({len(reg_now['websites'])}):")
         for w in reg_now["websites"]:
             c1, c2 = st.columns([4, 1])
             c1.write(f"🌐 {w['title']}")
-            if c2.button("❌", key=f"del_{w['id']}", help="මකන්න"):
+            if c2.button("✕", key=f"del_{w['id']}"):
                 delete_website_item(w["id"])
                 st.rerun()
 
-    if not (reg_now["pdfs"] or reg_now["tables"] or reg_now["sheets"] or reg_now["websites"]):
-        st.caption("තවම ගබඩා කළ දත්ත නැත.")
+    if reg_now["pdfs"]:
+        for p in reg_now["pdfs"]:
+            c1, c2 = st.columns([4, 1])
+            c1.write(f"📄 {p['orig_name']}")
+            if c2.button("✕", key=f"del_{p['id']}"):
+                delete_pdf_item(p["id"])
+                st.rerun()
+
+    if reg_now["tables"]:
+        for t in reg_now["tables"]:
+            c1, c2 = st.columns([4, 1])
+            c1.write(f"📊 {t['orig_name']}")
+            if c2.button("✕", key=f"del_{t['id']}"):
+                delete_table_item(t["id"])
+                st.rerun()
 
 
 # ==========================================
-# Cached Knowledge Assembly (Turbo)
+# Cached Knowledge Assembly
 # ==========================================
 @st.cache_data(ttl=120, show_spinner=False)
 def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
@@ -1240,7 +1337,7 @@ if "messages" not in st.session_state:
 
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav"):
     if not api_key:
-        st.warning("වම් පස Sidebar එකෙන් Gemini API Key එක ඇතුළත් කරන්න.")
+        st.warning("වම් පස Sidebar (`>`) විවෘත කර Gemini API Key එක ඇතුළත් කරන්න.")
         return
 
     client = genai.Client(api_key=api_key)
@@ -1266,7 +1363,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     sys_prompt = build_system_instruction(targeted_hits)
 
     try:
-        with st.spinner("⚡ වේගවත්ව පිළිතුර සකස් කරමින් පවතී..."):
+        with st.spinner("✨ සිතමින් පිළිතුර සකස් කරයි..."):
             resp = client.models.generate_content(
                 model=MODEL_NAME,
                 contents=contents,
@@ -1283,7 +1380,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     mp3_bytes = text_to_sinhala_audio_cached(reply, voice_id, voice_rate, voice_pitch) if auto_speak else b""
     st.session_state.messages.append(
         {
-            "q": user_text.strip() if user_text and user_text.strip() else "🎙️ [Voice ප්‍රශ්නය]",
+            "q": user_text.strip() if user_text and user_text.strip() else "🎙️ [කටහඬ ප්‍රශ්නය]",
             "a": reply,
             "mp3": mp3_bytes,
         }
@@ -1291,78 +1388,105 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# Main UI
+# Main Gemini-Style Smart Interface
 # ==========================================
-st.title("⚡ පිරිවෙන් කාර්යාල සංවාද සහායකයා (Turbo)")
-st.caption("No-GitHub-Edit Browser Link Sync, Multi-Tab Sheets, OCR PDFs, Excel/CSV, Websites & Sinhala Voice")
+st.markdown(
+    """
+<div class="gemini-hero">
+    <div class="gemini-badge">✨ Piriven AI Workspace</div>
+    <h1 class="gemini-title">ආයුබෝවන්, පිරිවෙන් කාර්යාල සහායකයා</h1>
+    <div class="gemini-subtitle">Google Sheets, ලිපි ලේඛන, වෙබ් අඩවි සහ කටහඬ හරහා ක්ෂණිකව තොරතුරු විමසන්න</div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
 
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("PDF ගොනු", f"{len(reg_active['pdfs'])} ගොනු")
-m2.metric("Excel / CSV ගොනු", f"{len(reg_active['tables'])} ගොනු")
-m3.metric("Google Sheets / වගු පේළි", f"{len(reg_active['sheets'])} / {kb['total_rows']}")
-m4.metric("ස්කෑන් කළ Websites", f"{len(reg_active['websites'])} පිටු")
+m1.metric("Google Sheets", f"{len(reg_active['sheets'])} ක්")
+m2.metric("මුළු වගු පේළි", f"{kb['total_rows']}")
+m3.metric("Websites", f"{len(reg_active['websites'])} පිටු")
+m4.metric("PDF / Excel", f"{len(reg_active['pdfs']) + len(reg_active['tables'])} ගොනු")
 
+st.write("")
+
+# Quick Gemini-style Suggestion Chips when chat is empty
+if not st.session_state.messages:
+    st.caption("✨ ඉක්මන් විමසුම් (එක් වරක් ඔබන්න):")
+    c_s1, c_s2, c_s3 = st.columns(3)
+    with c_s1:
+        if st.button("📊 ගබඩා කළ Sheets සාරාංශය", use_container_width=True):
+            handle_turn("ගබඩා කර ඇති සියලුම Google Sheets සහ වගු වල සාරාංශයක් පෙන්වන්න.")
+            st.rerun()
+    with c_s2:
+        if st.button("📝 කාර්යාල සටහන් සහ නිවේදන", use_container_width=True):
+            handle_turn("දැනට ඇතුළත් කර ඇති කාර්යාල සටහන් සහ නිවේදන මොනවාද?")
+            st.rerun()
+    with c_s3:
+        if st.button("🌐 ස්කෑන් කළ වෙබ් තොරතුරු", use_container_width=True):
+            handle_turn("ස්කෑන් කර ගබඩා කර ඇති වෙබ් අඩවි වල ඇති ප්‍රධාන තොරතුරු මොනවාද?")
+            st.rerun()
+
+# Compact Tools Bar (Share Link + Data Inspector)
 current_token = pack_data_token(reg_active, notes_box)
 share_url = f"https://piriven-ai-fnsmdqugwo26ygxcpavmng.streamlit.app/?d={current_token}"
 
-with st.expander("🔗 වෙනත් Browser වලට දත්ත ගෙන යන Link / Code (GitHub අවශ්‍ය නැත)"):
-    st.write("දත්ත save කළ පසු, වෙනත් browser එකකින් හෝ phone එකෙන් පහත link එක open කරන්න:")
-    st.code(share_url, language="text")
-    st.caption("හෝ වෙනත් browser එකක මෙම Sync Code එක paste කර Load කරන්න:")
-    paste_code = st.text_input("Sync Code paste කරන්න:", value="", key="paste_sync_code")
-    if st.button("📥 Code එකෙන් දත්ත Load කරන්න", key="btn_load_sync_code"):
-        unpacked_in = unpack_data_token(paste_code)
-        if unpacked_in:
-            apply_unpacked_data_to_storage(unpacked_in)
-            st.cache_data.clear()
-            st.success("දත්ත සාර්ථකව Load කරන ලදී!")
-            st.rerun()
-        else:
-            st.warning("වලංගු Sync Code එකක් paste කරන්න.")
+with st.expander("🔗 වෙනත් Browser වලට දත්ත ගෙන යාම & දත්ත පරීක්ෂාව"):
+    t_share, t_inspect = st.tabs(["📲 Browser Share Link / Code", "🔍 Data Inspector"])
+    with t_share:
+        st.caption("වෙනත් browser එකකින් හෝ phone එකෙන් දත්ත බැලීමට පහත link එක copy කර විවෘත කරන්න:")
+        st.code(share_url, language="text")
+        paste_code = st.text_input("හෝ Sync Code මෙහි paste කරන්න:", value="", key="paste_sync_code")
+        if st.button("📥 Sync Code Load කරන්න", key="btn_load_sync_code"):
+            unpacked_in = unpack_data_token(paste_code)
+            if unpacked_in:
+                apply_unpacked_data_to_storage(unpacked_in)
+                st.cache_data.clear()
+                st.success("දත්ත Load විය!")
+                st.rerun()
+            else:
+                st.warning("වලංගු Sync Code එකක් දෙන්න.")
 
-with st.expander("🔍 ගබඩා කළ දත්ත තත්ත්වය (Data Inspector)"):
-    if kb["pdf_statuses"]:
-        st.write("**PDF ලේඛන:**")
-        for p_name, p_st in kb["pdf_statuses"]:
-            st.write(f"- 📄 **{p_name}**: {p_st}")
-    if kb["sheet_statuses"]:
-        st.write("**Google Sheets සහ Tabs:**")
-        for st_title, _, st_msg in kb["sheet_statuses"]:
-            st.write(f"- 🔗 **{st_title}**: {st_msg}")
-    if reg_active["websites"]:
-        st.write("**ස්කෑන් කළ Websites:**")
-        for w in reg_active["websites"]:
-            st.write(f"- 🌐 **{w['title']}** ({w.get('chars', 0)} අකුරු) — `{w['url']}`")
-    if not df_combined_tables.empty:
-        st.dataframe(df_combined_tables.head(30), use_container_width=True)
+    with t_inspect:
+        if kb["sheet_statuses"]:
+            for st_title, _, st_msg in kb["sheet_statuses"]:
+                st.write(f"- 🔗 **{st_title}**: {st_msg}")
+        if reg_active["websites"]:
+            for w in reg_active["websites"]:
+                st.write(f"- 🌐 **{w['title']}** ({w.get('chars', 0)} අකුරු)")
+        if kb["pdf_statuses"]:
+            for p_name, p_st in kb["pdf_statuses"]:
+                st.write(f"- 📄 **{p_name}**: {p_st}")
+        if not df_combined_tables.empty:
+            st.dataframe(df_combined_tables.head(25), use_container_width=True)
 
-col_clear, col_export = st.columns([1, 1])
-with col_clear:
-    if st.button("🗑️ සංවාදය මකන්න"):
-        st.session_state.messages = []
-        st.rerun()
-with col_export:
-    if st.session_state.messages:
-        chat_export_txt = "\n\n" + ("=" * 40 + "\n\n").join(
-            [f"ප්‍රශ්නය: {m['q']}\n\nපිළිතුර:\n{m['a']}" for m in st.session_state.messages]
-        )
-        st.download_button(
-            "📥 සංවාදය බාගත කරන්න (.txt)",
-            data=chat_export_txt.encode("utf-8"),
-            file_name="piriven_office_chat.txt",
-            mime="text/plain",
-        )
-
+# Conversation Thread
 for idx, item in enumerate(st.session_state.messages):
-    with st.chat_message("user"):
+    with st.chat_message("user", avatar="👤"):
         st.write(item["q"])
-    with st.chat_message("assistant"):
+    with st.chat_message("assistant", avatar="✨"):
         st.write(item["a"])
         if item.get("mp3"):
             st.audio(item["mp3"], format="audio/mp3", autoplay=(idx == len(st.session_state.messages) - 1))
 
+if st.session_state.messages:
+    col_clr, col_dl, _ = st.columns([1.3, 1.5, 2.2])
+    with col_clr:
+        if st.button("🗑️ නව සංවාදයක්"):
+            st.session_state.messages = []
+            st.rerun()
+    with col_dl:
+        chat_export_txt = "\n\n" + ("=" * 40 + "\n\n").join(
+            [f"ප්‍රශ්නය: {m['q']}\n\nපිළිතුර:\n{m['a']}" for m in st.session_state.messages]
+        )
+        st.download_button(
+            "📥 සංවාදය සුරකින්න",
+            data=chat_export_txt.encode("utf-8"),
+            file_name="piriven_ai_chat.txt",
+            mime="text/plain",
+        )
+
 chat_submission = st.chat_input(
-    "ගබඩා කළ PDF, Excel, CSV, Google Sheets හෝ Websites ගැන මෙතන අසන්න...",
+    "✨ පිරිවෙන් AI වෙතින් ඕනෑම දෙයක් අසන්න (හෝ Mic ඔබා කතා කරන්න)...",
     accept_audio=True,
     key="office_chat_input",
 )
