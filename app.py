@@ -2,7 +2,6 @@ import io
 import os
 import re
 import json
-import glob
 import uuid
 import zlib
 import base64
@@ -40,87 +39,151 @@ for d in [PDF_DIR, TABLE_DIR, WEB_DIR, IMG_DIR, VID_DIR, OCR_CACHE_DIR]:
     os.makedirs(d, exist_ok=True)
 
 st.set_page_config(
-    page_title="පිරිවෙන් AI — Mobile Office",
-    page_icon="✨",
-    layout="wide",
+    page_title="පිරිවෙන් AI",
+    page_icon="✦",
+    layout="centered",
     initial_sidebar_state="collapsed",
 )
 
 # ==========================================
-# Lightweight Fast Mobile CSS (No External Blocking Fonts)
+# Gemini-Style Native Mobile App CSS
 # ==========================================
 st.markdown(
     """
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f172a">
 <style>
 :root {
     --sat: env(safe-area-inset-top, 0px);
     --sab: env(safe-area-inset-bottom, 0px);
 }
+
 html, body, [class*="css"] {
-    font-family: system-ui, -apple-system, 'Noto Sans Sinhala', 'Iskoola Pota', sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
 }
+
 .block-container {
-    max-width: 900px !important;
-    padding-top: calc(1rem + var(--sat)) !important;
-    padding-bottom: calc(6rem + var(--sab)) !important;
+    max-width: 760px !important;
+    padding-top: calc(0.85rem + var(--sat)) !important;
+    padding-bottom: calc(6.5rem + var(--sab)) !important;
     padding-left: 0.85rem !important;
     padding-right: 0.85rem !important;
 }
+
 #MainMenu, footer {visibility: hidden;}
-header[data-testid="stHeader"] {background: transparent;}
-.app-topbar {
+header[data-testid="stHeader"] {
+    background: transparent !important;
+}
+
+/* Gemini-like Top App Header */
+.gemini-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.65rem 0.95rem;
-    border-radius: 20px;
-    background: linear-gradient(135deg, rgba(66,133,244,0.14), rgba(155,114,203,0.16));
-    border: 1px solid rgba(128,128,128,0.18);
-    margin-bottom: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 22px;
+    background: rgba(128, 128, 128, 0.08);
+    border: 1px solid rgba(128, 128, 128, 0.16);
+    margin-bottom: 1rem;
 }
-.app-badge {
-    display: inline-block;
-    font-size: 0.7rem;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: rgba(66,133,244,0.18);
-    color: #4285F4;
-    margin-bottom: 3px;
+.gemini-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
 }
-.app-title {
-    font-size: 1.38rem;
+.gemini-spark {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    background: linear-gradient(135deg, #4285F4, #9B72CB, #D96570);
+    color: #fff;
     font-weight: 700;
-    line-height: 1.22;
-    margin: 0;
-    background: linear-gradient(90deg, #4285F4 0%, #9B72CB 55%, #D96570 100%);
+}
+.gemini-name {
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.15;
+}
+.gemini-tag {
+    font-size: 0.72rem;
+    opacity: 0.72;
+}
+
+/* Gemini Welcome Hero */
+.gemini-hero {
+    padding: 1.2rem 0.4rem 0.6rem 0.4rem;
+}
+.gemini-hello {
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+    background: linear-gradient(90deg, #4285F4 0%, #9B72CB 50%, #D96570 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
+    margin-bottom: 0.35rem;
 }
-.app-sub {font-size: 0.82rem; opacity: 0.78; margin-top: 2px;}
+.gemini-sub {
+    font-size: 0.92rem;
+    opacity: 0.78;
+    margin-bottom: 0.9rem;
+}
+
+/* Stat Pills */
 div[data-testid="stMetric"] {
     background: rgba(128, 128, 128, 0.06);
-    border: 1px solid rgba(128, 128, 128, 0.16);
-    border-radius: 14px;
-    padding: 8px 10px;
+    border: 1px solid rgba(128, 128, 128, 0.15);
+    border-radius: 16px;
+    padding: 7px 9px;
 }
-div[data-testid="stChatMessage"] {
-    border-radius: 18px !important;
-    padding: 0.8rem 0.95rem !important;
-    margin-bottom: 0.65rem !important;
-    border: 1px solid rgba(128, 128, 128, 0.14);
-    background: rgba(128, 128, 128, 0.04);
+div[data-testid="stMetricLabel"] {
+    font-size: 0.72rem !important;
 }
+div[data-testid="stMetricValue"] {
+    font-size: 1.02rem !important;
+    font-weight: 700 !important;
+}
+
+/* App-like Action Buttons */
 div.stButton > button, div.stDownloadButton > button {
-    border-radius: 999px !important;
-    min-height: 38px !important;
-    font-size: 0.84rem !important;
+    border-radius: 18px !important;
+    min-height: 44px !important;
+    padding: 0.5rem 0.85rem !important;
+    font-size: 0.86rem !important;
     font-weight: 600 !important;
+    border: 1px solid rgba(128, 128, 128, 0.2) !important;
+    transition: transform 0.12s ease !important;
 }
+div.stButton > button:active {
+    transform: scale(0.97) !important;
+}
+
+/* Chat Bubbles */
+div[data-testid="stChatMessage"] {
+    border-radius: 22px !important;
+    padding: 0.85rem 1rem !important;
+    margin-bottom: 0.7rem !important;
+    border: 1px solid rgba(128, 128, 128, 0.14);
+}
+
+/* Gemini-style Bottom Chat Input Bar */
 div[data-testid="stChatInput"] {
-    border-radius: 24px !important;
-    margin-bottom: var(--sab) !important;
+    border-radius: 28px !important;
+    margin-bottom: calc(4px + var(--sab)) !important;
+    border: 1px solid rgba(155, 114, 203, 0.35) !important;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16) !important;
+}
+
+@media (max-width: 640px) {
+    .gemini-hello { font-size: 1.48rem; }
+    .block-container { padding-left: 0.65rem !important; padding-right: 0.65rem !important; }
 }
 </style>
 """,
@@ -166,7 +229,7 @@ def extract_sheet_id(url: str) -> str:
 
 
 # ==========================================
-# Sinhala-Capable PDF Report Builder (Lazy Load)
+# Sinhala PDF Report Builder
 # ==========================================
 @st.cache_resource(show_spinner=False)
 def _ensure_sinhala_font() -> str:
@@ -174,7 +237,7 @@ def _ensure_sinhala_font() -> str:
     if not os.path.exists(font_path):
         url = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansSinhala/NotoSansSinhala-Regular.ttf"
         try:
-            r = requests.get(url, timeout=10)
+            r = requests.get(url, timeout=8)
             if r.status_code == 200 and len(r.content) > 10000:
                 with open(font_path, "wb") as f:
                     f.write(r.content)
@@ -193,20 +256,20 @@ def _ensure_sinhala_font() -> str:
 def generate_report_pdf_bytes(title: str, body_markdown: str) -> bytes:
     font_name = _ensure_sinhala_font()
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=42, leftMargin=42, topMargin=42, bottomMargin=42)
+    doc = SimpleDocTemplate(buf, pagesize=A4, rightMargin=40, leftMargin=40, topMargin=40, bottomMargin=40)
     styles = getSampleStyleSheet()
-    title_style = ParagraphStyle("SinhalaTitle", parent=styles["Heading1"], fontName=font_name, fontSize=15, leading=21, spaceAfter=12)
-    heading_style = ParagraphStyle("SinhalaSub", parent=styles["Heading2"], fontName=font_name, fontSize=12, leading=17, spaceBefore=8, spaceAfter=6)
-    body_style = ParagraphStyle("SinhalaBody", parent=styles["BodyText"], fontName=font_name, fontSize=10.5, leading=16, spaceAfter=5)
+    title_style = ParagraphStyle("SinhalaTitle", parent=styles["Heading1"], fontName=font_name, fontSize=14, leading=20, spaceAfter=10)
+    heading_style = ParagraphStyle("SinhalaSub", parent=styles["Heading2"], fontName=font_name, fontSize=11.5, leading=16, spaceBefore=7, spaceAfter=5)
+    body_style = ParagraphStyle("SinhalaBody", parent=styles["BodyText"], fontName=font_name, fontSize=10, leading=15, spaceAfter=4)
 
     def _esc(s: str) -> str:
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    story = [Paragraph(_esc(title), title_style), Spacer(1, 6)]
+    story = [Paragraph(_esc(title), title_style), Spacer(1, 5)]
     for raw_line in (body_markdown or "").splitlines():
         line = raw_line.strip()
         if not line:
-            story.append(Spacer(1, 5))
+            story.append(Spacer(1, 4))
             continue
         clean_md = re.sub(r"\*\*(.*?)\*\*", r"\1", line).replace("`", "")
         if clean_md.startswith("#"):
@@ -219,7 +282,7 @@ def generate_report_pdf_bytes(title: str, body_markdown: str) -> bytes:
 
 
 # ==========================================
-# Website Scanner Helper
+# Website Scanner
 # ==========================================
 def scan_website_url(url: str) -> tuple[bool, str, str]:
     clean_url = (url or "").strip()
@@ -228,9 +291,9 @@ def scan_website_url(url: str) -> tuple[bool, str, str]:
     if not clean_url.startswith(("http://", "https://")):
         clean_url = "https://" + clean_url
 
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0 Safari/537.36"}
+    headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) Chrome/125.0.0.0 Mobile Safari/537.36"}
     try:
-        resp = requests.get(clean_url, headers=headers, timeout=6)
+        resp = requests.get(clean_url, headers=headers, timeout=5)
         resp.raise_for_status()
         resp.encoding = resp.apparent_encoding or resp.encoding or "utf-8"
         soup = BeautifulSoup(resp.text, "html.parser")
@@ -238,16 +301,6 @@ def scan_website_url(url: str) -> tuple[bool, str, str]:
             tag.decompose()
 
         page_title = soup.title.string.strip() if soup.title and soup.title.string else clean_url
-        table_blocks = []
-        for idx, tbl in enumerate(soup.find_all("table"), start=1):
-            rows_txt = []
-            for tr in tbl.find_all("tr"):
-                cells = [" ".join(td.get_text(" ", strip=True).split()) for td in tr.find_all(["th", "td"])]
-                if any(cells):
-                    rows_txt.append(" | ".join(cells))
-            if rows_txt:
-                table_blocks.append(f"[HTML වගුව {idx}]\n" + "\n".join(rows_txt))
-
         main_container = soup.body or soup
         dedup_lines = []
         for line in main_container.get_text("\n", strip=True).splitlines():
@@ -256,15 +309,13 @@ def scan_website_url(url: str) -> tuple[bool, str, str]:
                 dedup_lines.append(cleaned_line)
 
         full_content = f"Title: {page_title}\nURL: {clean_url}\n\n" + "\n".join(dedup_lines)
-        if table_blocks:
-            full_content += "\n\n=== HTML වගු ===\n" + "\n\n".join(table_blocks)
-        return True, page_title, full_content[:30000]
+        return True, page_title, full_content[:25000]
     except Exception as e:
         return False, clean_url, f"ස්කෑන් දෝෂය: {e}"
 
 
 # ==========================================
-# Portable Data Pack (URL Sync)
+# Portable Data Pack (No Chrome URL Loop)
 # ==========================================
 def pack_data_token(reg: dict, notes_txt: str) -> str:
     payload = {
@@ -327,20 +378,6 @@ def save_registry_raw(reg: dict) -> None:
         json.dump(reg, f, ensure_ascii=False, indent=2)
 
 
-def sync_token_to_url(reg: dict, notes_txt: str) -> str:
-    token = pack_data_token(reg, notes_txt)
-    try:
-        st.query_params["d"] = token
-    except Exception:
-        pass
-    return token
-
-
-def save_registry(reg: dict) -> None:
-    save_registry_raw(reg)
-    sync_token_to_url(reg, load_notes_text())
-
-
 def apply_unpacked_data_to_storage(unpacked: dict) -> None:
     reg = load_registry_raw()
     existing_sheet_ids = {extract_sheet_id(s.get("url", "")) for s in reg["sheets"]}
@@ -374,11 +411,14 @@ def apply_unpacked_data_to_storage(unpacked: dict) -> None:
 
 if "url_data_applied" not in st.session_state:
     st.session_state["url_data_applied"] = True
-    qp_token = st.query_params.get("d", "")
-    if qp_token:
-        unpacked_qp = unpack_data_token(str(qp_token))
-        if unpacked_qp:
-            apply_unpacked_data_to_storage(unpacked_qp)
+    try:
+        qp_token = st.query_params.get("d", "")
+        if qp_token:
+            unpacked_qp = unpack_data_token(str(qp_token))
+            if unpacked_qp:
+                apply_unpacked_data_to_storage(unpacked_qp)
+    except Exception:
+        pass
 
 
 def safe_filename(name: str) -> str:
@@ -561,11 +601,11 @@ def add_gsheet_item(title: str, url: str) -> bool:
             s["url"] = clean_url
             if title.strip():
                 s["title"] = title.strip()
-            save_registry(reg)
+            save_registry_raw(reg)
             return True
 
     reg["sheets"].append({"id": f"sht_{uuid.uuid4().hex[:8]}", "title": title.strip() or f"Google Sheet #{len(reg['sheets']) + 1}", "url": clean_url})
-    save_registry(reg)
+    save_registry_raw(reg)
     return True
 
 
@@ -584,13 +624,7 @@ def add_bulk_gsheets(raw_lines: str) -> int:
 def delete_gsheet_item(item_id: str) -> None:
     reg = load_registry_raw()
     reg["sheets"] = [s for s in reg["sheets"] if s["id"] != item_id]
-    save_registry(reg)
-
-
-def delete_all_gsheets() -> None:
-    reg = load_registry_raw()
-    reg["sheets"] = []
-    save_registry(reg)
+    save_registry_raw(reg)
 
 
 def save_scanned_website(title: str, url: str) -> tuple[bool, str]:
@@ -604,11 +638,11 @@ def save_scanned_website(title: str, url: str) -> tuple[bool, str]:
         existing["title"] = title.strip() or fetched_title
         existing["chars"] = len(content)
         existing["content"] = content
-        save_registry(reg)
+        save_registry_raw(reg)
         return True, f"යාවත්කාලීන කරන ලදී ({len(content)} අකුරු)."
 
     reg["websites"].append({"id": f"web_{uuid.uuid4().hex[:8]}", "title": title.strip() or fetched_title, "url": clean_url, "chars": len(content), "content": content})
-    save_registry(reg)
+    save_registry_raw(reg)
     return True, f"ස්කෑන් කර ගබඩා කරන ලදී ({len(content)} අකුරු)."
 
 
@@ -643,11 +677,11 @@ def rescan_all_websites() -> tuple[int, int]:
 def delete_website_item(item_id: str) -> None:
     reg = load_registry_raw()
     reg["websites"] = [w for w in reg["websites"] if w["id"] != item_id]
-    save_registry(reg)
+    save_registry_raw(reg)
 
 
 # ==========================================
-# Deep PDF, Image & Video Vision Readers (Disk Cached)
+# Deep PDF, Image & Video Readers
 # ==========================================
 def describe_image_disk_cached(img_bytes: bytes, mime_type: str, api_key: str) -> str:
     if not img_bytes or not api_key:
@@ -659,7 +693,7 @@ def describe_image_disk_cached(img_bytes: bytes, mime_type: str, api_key: str) -
             return f.read()
 
     client = get_gemini_client(api_key)
-    prompt = "මෙම ඡායාරූපයේ ඇති සියලුම සිංහල, පාලි, ඉංග්‍රීසි අකුරු, නම්, දිනයන්, අංක, වගු සහ දෘශ්‍ය විස්තර පැහැදිලිව සිංහලෙන් ලියන්න."
+    prompt = "මෙම ඡායාරූපයේ ඇති සියලුම සිංහල, පාලි, ඉංග්‍රීසි අකුරු, නම්, දිනයන්, අංක, වගු සහ විස්තර පැහැදිලිව සිංහලෙන් ලියන්න."
     resp = client.models.generate_content(
         model=MODEL_NAME,
         contents=[types.Part.from_bytes(data=img_bytes, mime_type=mime_type or "image/png"), prompt],
@@ -681,11 +715,11 @@ def describe_video_disk_cached(video_bytes: bytes, mime_type: str, api_key: str)
         with open(cache_path, "r", encoding="utf-8") as f:
             return f.read()
 
-    if len(video_bytes) > 18 * 1024 * 1024:
-        return "වීඩියෝ ගොනුව විශාලයි (18MB ට වැඩි නිසා වාදනය සඳහා ගබඩා කර ඇත)."
+    if len(video_bytes) > 15 * 1024 * 1024:
+        return "වීඩියෝ ගොනුව විශාලයි (වාදනය සඳහා ගබඩා කර ඇත)."
 
     client = get_gemini_client(api_key)
-    prompt = "මෙම වීඩියෝවේ දැක්වෙන දර්ශන, කතාබහ, තිරයේ දිස්වන සිංහල/ඉංග්‍රීසි අකුරු, නම් සහ වැදගත් කරුණු සිංහලෙන් විස්තර කරන්න."
+    prompt = "මෙම වීඩියෝවේ දර්ශන, කතාබහ, තිරයේ අකුරු සහ වැදගත් කරුණු සිංහලෙන් විස්තර කරන්න."
     resp = client.models.generate_content(
         model=MODEL_NAME,
         contents=[types.Part.from_bytes(data=video_bytes, mime_type=mime_type or "video/mp4"), prompt],
@@ -709,8 +743,8 @@ def ocr_pdf_with_gemini(file_bytes: bytes, api_key: str) -> str:
 
     client = get_gemini_client(api_key)
     prompt = (
-        "මෙම PDF ලේඛනයේ සෑම පිටුවකම ඇති සියලුම සිංහල, පාලි, ඉංග්‍රීසි පෙළ, නම්, දිනයන්, අංක, "
-        "ශීර්ෂපාඨ සහ වගු තොරතුරු කිසිවක් සාරාංශ නොකර හෝ මඟ නොහැර නිවැරදිව පිටු අංක සහිතව උපුටා දක්වන්න."
+        "මෙම PDF ලේඛනයේ සෑම පිටුවකම ඇති සියලුම සිංහල, පාලි, ඉංග්‍රීසි පෙළ, නම්, දිනයන්, අංක "
+        "සහ වගු තොරතුරු කිසිවක් මඟ නොහැර පිටු අංක සහිතව සිංහලෙන් ලියන්න."
     )
     resp = client.models.generate_content(
         model=MODEL_NAME,
@@ -763,19 +797,16 @@ def read_pdf_bytes_fast(file_bytes: bytes, api_key: str = "") -> tuple[str, str]
         try:
             ocr_text = ocr_pdf_with_gemini(file_bytes, api_key)
             if ocr_text:
-                if len(pypdf_text.strip()) >= 150 and not _looks_garbled_legacy_font(pypdf_text):
-                    merged = f"[Gemini Vision OCR]\n{ocr_text}\n\n[Text Layer]\n{pypdf_text}"
-                    return merged, f"Hybrid OCR ({total_pages} පිටු, {len(ocr_text)} අකුරු)"
-                return f"[Gemini Vision OCR]\n{ocr_text}", f"Vision OCR ({total_pages} පිටු, {len(ocr_text)} අකුරු)"
+                return f"[Gemini Vision OCR]\n{ocr_text}", f"Vision OCR ({total_pages} පිටු)"
         except Exception as e:
             if pypdf_text:
                 return pypdf_text, f"Text PDF ({len(pypdf_text)} අකුරු)"
             return "", f"OCR දෝෂය: {e}"
 
     if pypdf_text:
-        return pypdf_text, f"Text PDF ({total_pages} පිටු, {len(pypdf_text)} අකුරු)"
+        return pypdf_text, f"Text PDF ({total_pages} පිටු)"
 
-    return "", "කියවිය නොහැක (API Key ඇතුළත් කරන්න)"
+    return "", "කියවිය නොහැක"
 
 
 def fix_shifted_header(df: pd.DataFrame) -> pd.DataFrame:
@@ -800,31 +831,9 @@ def normalize_table_df(df: pd.DataFrame, source_label: str) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame()
     df = _make_unique_columns(df)
-
-    rename_map = {}
-    for col in df.columns:
-        c = str(col).strip()
-        if c.upper() in ["STUDENT ID", "STDUNT ID"]:
-            rename_map[col] = "Student_ID"
-        elif c == "නම":
-            rename_map[col] = "Name"
-        elif c == "ශ්‍රේණිය":
-            rename_map[col] = "Grade"
-        elif c == "සිංහල":
-            rename_map[col] = "Sinhala"
-        elif c == "මුළු ලකුණු":
-            rename_map[col] = "Total"
-        elif c == "සාමාන්‍ය අගය":
-            rename_map[col] = "Average"
-        elif c == "ස්ථානය":
-            rename_map[col] = "Rank"
-
-    df = _make_unique_columns(df.rename(columns=rename_map))
     if "Name" in df.columns:
         df["Name"] = df["Name"].astype(str).str.strip()
         df = df[df["Name"].notna() & (df["Name"] != "") & (df["Name"] != "nan")].copy()
-        df["Name"] = df["Name"].str.replace(r"\s+ඩ+$", "", regex=True)
-
     df = df.reset_index(drop=True)
     df["Source"] = source_label
     return df
@@ -836,18 +845,17 @@ def read_table_file_cached(file_path: str, orig_name: str, mtime: float) -> list
     if not os.path.exists(file_path):
         return []
     ext = os.path.splitext(file_path)[1].lower()
-    label = orig_name.replace("Exam_Result_", "")
     frames = []
     try:
         if ext in [".xlsx", ".xls"]:
             excel_dict = pd.read_excel(file_path, sheet_name=None)
             for sheet_name, sdf in excel_dict.items():
-                norm = normalize_table_df(sdf, f"{label} [{sheet_name}]")
+                norm = normalize_table_df(sdf, f"{orig_name} [{sheet_name}]")
                 if not norm.empty:
                     frames.append(norm)
         else:
             df = pd.read_csv(file_path, on_bad_lines="skip")
-            norm = normalize_table_df(df, label)
+            norm = normalize_table_df(df, orig_name)
             if not norm.empty:
                 frames.append(norm)
     except Exception:
@@ -855,83 +863,41 @@ def read_table_file_cached(file_path: str, orig_name: str, mtime: float) -> list
     return frames
 
 
-def _parse_gviz_json_df(raw_text: str) -> pd.DataFrame:
-    match = re.search(r"google\.visualization\.Query\.setResponse\((.*)\);?\s*$", raw_text.strip(), re.DOTALL)
-    if not match:
-        return pd.DataFrame()
-    payload = json.loads(match.group(1))
-    table = payload.get("table", {})
-    cols_meta = table.get("cols", [])
-    rows_meta = table.get("rows", [])
-    if not rows_meta:
-        return pd.DataFrame()
-
-    headers = [(c.get("label") or c.get("id") or f"Col_{i}").strip() for i, c in enumerate(cols_meta)]
-    parsed_rows = []
-    for r in rows_meta:
-        cells = r.get("c") or []
-        row_dict = {}
-        for i, h in enumerate(headers):
-            cell = cells[i] if i < len(cells) and isinstance(cells[i], dict) else {}
-            row_dict[h] = cell.get("f") if cell.get("f") is not None else cell.get("v")
-        parsed_rows.append(row_dict)
-    return pd.DataFrame(parsed_rows)
-
-
 @st.cache_data(ttl=1800, show_spinner=False)
 def _discover_gsheet_tabs_cached(sheet_id: str) -> list[tuple[str, str]]:
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0 Safari/537.36"}
-    urls_to_try = [
-        f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit",
-        f"https://docs.google.com/spreadsheets/d/{sheet_id}/pubhtml",
-    ]
+    headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 13) Chrome/125.0.0.0 Mobile Safari/537.36"}
     found: list[tuple[str, str]] = []
     seen_gids: set[str] = set()
-
-    for page_url in urls_to_try:
+    for page_url in [
+        f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit",
+        f"https://docs.google.com/spreadsheets/d/{sheet_id}/pubhtml",
+    ]:
         try:
-            resp = requests.get(page_url, headers=headers, timeout=5)
-            if resp.status_code != 200 or not resp.text:
-                continue
-            html = resp.text
-            for m in re.finditer(r'"sheetId"\s*:\s*(\d+)\s*,\s*"title"\s*:\s*"([^"]+)"', html):
-                gid_val, title_val = m.group(1), m.group(2)
-                if gid_val not in seen_gids:
-                    seen_gids.add(gid_val)
-                    found.append((title_val, gid_val))
-            for m in re.finditer(r'"title"\s*:\s*"([^"]+)"[^}]{0,120}"sheetId"\s*:\s*(\d+)', html):
-                title_val, gid_val = m.group(1), m.group(2)
-                if gid_val not in seen_gids:
-                    seen_gids.add(gid_val)
-                    found.append((title_val, gid_val))
-            if found:
-                break
+            resp = requests.get(page_url, headers=headers, timeout=4)
+            if resp.status_code == 200 and resp.text:
+                for m in re.finditer(r'"sheetId"\s*:\s*(\d+)\s*,\s*"title"\s*:\s*"([^"]+)"', resp.text):
+                    gid_val, title_val = m.group(1), m.group(2)
+                    if gid_val not in seen_gids:
+                        seen_gids.add(gid_val)
+                        found.append((title_val, gid_val))
+                if found:
+                    break
         except Exception:
             continue
     return found
 
 
 def _fetch_single_gsheet_tab(sheet_id: str, tab_title: str, gid: str) -> pd.DataFrame:
-    csv_endpoints = [
+    for url in [
         f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}",
         f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&gid={gid}",
-    ]
-    for url in csv_endpoints:
+    ]:
         try:
             df = pd.read_csv(url, on_bad_lines="skip")
             if df is not None and not df.empty:
                 return df
         except Exception:
             continue
-
-    try:
-        r = requests.get(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:json&gid={gid}", timeout=5)
-        if r.status_code == 200 and r.text:
-            df_j = _parse_gviz_json_df(r.text)
-            if not df_j.empty:
-                return df_j
-    except Exception:
-        pass
     return pd.DataFrame()
 
 
@@ -941,66 +907,36 @@ def load_gsheet_df(url: str, title: str) -> tuple[pd.DataFrame, str]:
         return pd.DataFrame(), "වලංගු නොවන URL"
     m_id = re.search(r"/d/([a-zA-Z0-9-_]+)", url)
     if not m_id:
-        return pd.DataFrame(), "Sheet ID සොයාගත නොහැක"
+        return pd.DataFrame(), "Sheet ID නැත"
 
     sheet_id = m_id.group(1)
     m_gid = re.search(r"gid=(\d+)", url)
     explicit_gid = m_gid.group(1) if m_gid else None
 
     if explicit_gid is not None:
-        tab_targets = [(f"Tab (gid={explicit_gid})", explicit_gid)]
+        tab_targets = [(f"Tab ({explicit_gid})", explicit_gid)]
     else:
-        discovered_tabs = _discover_gsheet_tabs_cached(sheet_id)
-        tab_targets = discovered_tabs if discovered_tabs else [("Sheet1", "0")]
+        discovered = _discover_gsheet_tabs_cached(sheet_id)
+        tab_targets = discovered[:8] if discovered else [("Sheet1", "0")]
 
     loaded_frames: list[pd.DataFrame] = []
-    loaded_tab_names: list[str] = []
-
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(tab_targets)))) as pool:
-        future_map = {
-            pool.submit(_fetch_single_gsheet_tab, sheet_id, tab_name, gid_val): tab_name
-            for tab_name, gid_val in tab_targets
-        }
-        for fut in as_completed(future_map):
-            tab_name = future_map[fut]
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(tab_targets)))) as pool:
+        f_map = {pool.submit(_fetch_single_gsheet_tab, sheet_id, t_name, gid_v): t_name for t_name, gid_v in tab_targets}
+        for fut in as_completed(f_map):
+            t_name = f_map[fut]
             try:
                 raw_df = fut.result()
             except Exception:
                 raw_df = pd.DataFrame()
             if raw_df is not None and not raw_df.empty:
-                norm = normalize_table_df(raw_df, f"Google Sheet: {title} [{tab_name}]")
+                norm = normalize_table_df(raw_df, f"{title} [{t_name}]")
                 if not norm.empty:
                     loaded_frames.append(norm)
-                    loaded_tab_names.append(f"{tab_name} ({len(norm)})")
 
     if loaded_frames:
         combined = pd.concat(loaded_frames, ignore_index=True)
-        status = f"OK — Tabs {len(loaded_frames)}: {', '.join(loaded_tab_names)} | පේළි {len(combined)}"
-        return combined, status
-
-    return pd.DataFrame(), "කියවිය නොහැක (Link 'Anyone with the link can view' දැයි පරීක්ෂා කරන්න)"
-
-
-def build_table_analytics(frames: list[pd.DataFrame]) -> str:
-    if not frames:
-        return ""
-    summary_lines = []
-    for df in frames:
-        if "Source" in df.columns and not df.empty:
-            for src, sub_df in df.groupby("Source", sort=False):
-                cols = [c for c in sub_df.columns if c not in ("Source", "_search_blob")]
-                line = f"• {src}: මුළු පේළි {len(sub_df)} | තීරු: {', '.join(map(str, cols))}"
-                num_stats = []
-                for col in cols:
-                    if str(col).lower() in ["student_id", "id", "rank", "ස්ථානය", "අංකය"]:
-                        continue
-                    s = pd.to_numeric(sub_df[col], errors="coerce").dropna()
-                    if len(s) >= 2:
-                        num_stats.append(f"{col} (සාමාන්‍යය={s.mean():.1f}, උපරිම={s.max():.1f}, අවම={s.min():.1f})")
-                if num_stats:
-                    line += " | සාරාංශය: " + "; ".join(num_stats[:5])
-                summary_lines.append(line)
-    return "\n".join(summary_lines)
+        return combined, f"OK ({len(loaded_frames)} tabs, {len(combined)} පේළි)"
+    return pd.DataFrame(), "කියවිය නොහැක"
 
 
 def _extract_tokens(text: str) -> list[str]:
@@ -1017,22 +953,21 @@ def deep_keyword_search(query: str, df_all: pd.DataFrame, text_sources: list[tup
     tokens = _extract_tokens(query)
     if not tokens:
         return ""
-
     hits = []
+
     if not df_all.empty:
         safe_df = df_all.reset_index(drop=True)
         row_lower = safe_df["_search_blob"].astype(str) if "_search_blob" in safe_df.columns else safe_df.fillna("").astype(str).agg(" | ".join, axis=1).str.lower()
         scores = pd.Series(0, index=safe_df.index, dtype="int64")
         for tok in tokens:
             scores += row_lower.str.contains(re.escape(tok), regex=True, na=False).astype("int64")
-
         matched_mask = scores > 0
         if matched_mask.any():
             drop_cols = [c for c in ["_score", "_search_blob"] if c in safe_df.columns]
             matched_df = safe_df.loc[matched_mask].drop(columns=drop_cols).copy()
             matched_df["_score"] = scores.loc[matched_mask]
-            matched_df = matched_df.sort_values(by="_score", ascending=False).drop(columns=["_score"]).head(80)
-            hits.append("=== ප්‍රශ්නයට ගැළපෙන වගු පේළි (Exact Table Matches) ===\n" + matched_df.to_csv(index=False))
+            matched_df = matched_df.sort_values(by="_score", ascending=False).drop(columns=["_score"]).head(60)
+            hits.append("=== වගු ගැළපීම් ===\n" + matched_df.to_csv(index=False))
 
     text_snippets = []
     for src_name, full_txt in text_sources:
@@ -1040,30 +975,21 @@ def deep_keyword_search(query: str, df_all: pd.DataFrame, text_sources: list[tup
             continue
         lines = [ln.strip() for ln in full_txt.splitlines() if ln.strip()]
         for idx, ln in enumerate(lines):
-            ln_low = ln.lower()
-            if any(tok in ln_low for tok in tokens):
-                start = max(0, idx - 1)
-                end = min(len(lines), idx + 3)
-                text_snippets.append(f"[{src_name}] {' '.join(lines[start:end])[:600]}")
-                if len(text_snippets) >= 45:
+            if any(tok in ln.lower() for tok in tokens):
+                snippet = " ".join(lines[max(0, idx - 1) : min(len(lines), idx + 3)])
+                text_snippets.append(f"[{src_name}] {snippet[:500]}")
+                if len(text_snippets) >= 35:
                     break
-        if len(text_snippets) >= 45:
+        if len(text_snippets) >= 35:
             break
 
     if text_snippets:
-        hits.append("=== ප්‍රශ්නයට ගැළපෙන PDF / ඡායාරූප / වීඩියෝ / වෙබ් කොටස් ===\n" + "\n".join(list(dict.fromkeys(text_snippets))))
+        hits.append("=== PDF / ඡායාරූප / වීඩියෝ / වෙබ් ගැළපීම් ===\n" + "\n".join(list(dict.fromkeys(text_snippets))))
 
     return "\n\n".join(hits)
 
 
-def find_matching_attachments(
-    query: str,
-    reply: str,
-    reg: dict,
-    img_descriptions: dict[str, str],
-    pdf_texts: dict[str, str],
-    vid_descriptions: dict[str, str],
-) -> dict:
+def find_matching_attachments(query: str, reply: str, reg: dict, img_descriptions: dict, pdf_texts: dict, vid_descriptions: dict) -> dict:
     q_tokens = _extract_tokens(query)
     r_tokens = _extract_tokens(reply)
     tokens = list(dict.fromkeys(q_tokens + r_tokens))
@@ -1103,8 +1029,8 @@ def find_matching_attachments(
     matched_vids.sort(key=lambda x: x[0], reverse=True)
 
     return {
-        "images": [x[1] for x in matched_imgs[:3]],
-        "pdfs": [x[1] for x in matched_pdfs[:3]],
+        "images": [x[1] for x in matched_imgs[:2]],
+        "pdfs": [x[1] for x in matched_pdfs[:2]],
         "videos": [x[1] for x in matched_vids[:2]],
     }
 
@@ -1119,15 +1045,10 @@ def is_affirmative_pdf_reply(user_text: str) -> bool:
     return t in affirmatives or (len(t) <= 25 and any(k in t for k in ["ඔව්", "හදලා දෙන්න", "pdf කර", "yes"]))
 
 
-# ==========================================
-# Fast Sinhala Text-to-Speech (edge-tts)
-# ==========================================
 def clean_for_speech(text: str) -> str:
     cleaned = re.sub(r"[*#`~_>]", "", text)
     cleaned = re.sub(r"\n+", ". ", cleaned)
-    cleaned = re.sub(r"(\d+)\.", r"\1,", cleaned)
-    cleaned = cleaned.replace(":", " - ").replace(";", ", ")
-    return re.sub(r"\s+", " ", cleaned).strip()[:2000]
+    return re.sub(r"\s+", " ", cleaned).strip()[:1800]
 
 
 async def _synth_mp3_bytes(text: str, voice: str, rate: str, pitch: str) -> bytes:
@@ -1145,48 +1066,48 @@ async def _synth_mp3_bytes(text: str, voice: str, rate: str, pitch: str) -> byte
 @st.cache_data(ttl=1800, show_spinner=False)
 def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -> bytes:
     try:
-        return asyncio.run(asyncio.wait_for(_synth_mp3_bytes(text, voice, rate, pitch), timeout=12))
+        return asyncio.run(asyncio.wait_for(_synth_mp3_bytes(text, voice, rate, pitch), timeout=10))
     except Exception:
         return b""
 
 
 # ==========================================
-# Sidebar: Controls & Data Studio
+# Sidebar: Controls & Data Manager
 # ==========================================
 api_key = _get_secret("GEMINI_API_KEY", "")
 
 with st.sidebar:
-    st.markdown("### ✨ පිරිවෙන් AI Studio")
+    st.markdown("### ✦ පිරිවෙන් AI Menu")
     if api_key:
-        st.success("Gemini AI සක්‍රියයි")
+        st.success("AI සක්‍රියයි")
     else:
         api_key = st.text_input("Gemini API Key:", value="", type="password", placeholder="AIza...").strip()
 
-    if st.button("🔄 සියලුම දත්ත නැවුම් කරන්න", use_container_width=True):
+    if st.button("🔄 දත්ත නැවුම් කරන්න", use_container_width=True):
         st.cache_data.clear()
-        ok_w, _ = rescan_all_websites()
-        st.success(f"Cache නැවුම් විය (Websites {ok_w})")
+        rescan_all_websites()
+        st.success("නැවුම් විය!")
         st.rerun()
 
     st.divider()
-    st.markdown("**🎙️ කටහඬ සැකසුම්**")
+    st.markdown("**🎙️ කටහඬ**")
     voice_label = st.selectbox("කටහඬ:", ["සමීර (පිරිමි)", "තිලිණි (කාන්තා)"])
     voice_id = "si-LK-SameeraNeural" if "සමීර" in voice_label else "si-LK-ThiliniNeural"
     voice_pitch = "-2Hz" if "සමීර" in voice_label else "-1Hz"
-    voice_rate = st.select_slider("කථන වේගය:", ["-10%", "-6%", "0%", "+5%", "+10%"], value="+5%")
-    auto_speak = st.checkbox("පිළිතුර කටහඬින් වාදනය කරන්න", value=False)
+    voice_rate = st.select_slider("වේගය:", ["-10%", "-6%", "0%", "+5%", "+10%"], value="+5%")
+    auto_speak = st.checkbox("Auto-TTS (හඬින් කියවන්න)", value=False)
 
     st.divider()
     st.markdown("**➕ දත්ත එකතු කරන්න**")
 
-    img_uploads = st.file_uploader("🖼️ ඡායාරූප / Photos:", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key=f"up_imgs_{st.session_state.k_img}")
+    img_uploads = st.file_uploader("🖼️ ඡායාරූප:", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key=f"up_imgs_{st.session_state.k_img}")
     if img_uploads:
         for f in img_uploads:
             save_uploaded_image(f)
         st.session_state.k_img += 1
         st.rerun()
 
-    vid_uploads = st.file_uploader("🎬 වීඩියෝ ගොනු:", type=["mp4", "mov", "webm", "mkv"], accept_multiple_files=True, key=f"up_vids_{st.session_state.k_vid}")
+    vid_uploads = st.file_uploader("🎬 වීඩියෝ:", type=["mp4", "mov", "webm", "mkv"], accept_multiple_files=True, key=f"up_vids_{st.session_state.k_vid}")
     if vid_uploads:
         for f in vid_uploads:
             save_uploaded_video(f)
@@ -1194,14 +1115,12 @@ with st.sidebar:
         st.rerun()
 
     with st.expander("🔗 YouTube / Video Link"):
-        v_title_in = st.text_input("වීඩියෝ නම:", placeholder="උදා: උත්සව වීඩියෝව", key="v_title")
-        v_url_in = st.text_input("Video / YouTube URL:", placeholder="https://youtu.be/...", key="v_url")
-        if st.button("💾 Video Link සුරකින්න", key="btn_save_vid_link", use_container_width=True):
+        v_title_in = st.text_input("නම:", placeholder="වීඩියෝ නම", key="v_title")
+        v_url_in = st.text_input("URL:", placeholder="https://youtu.be/...", key="v_url")
+        if st.button("💾 Link සුරකින්න", key="btn_save_vid_link", use_container_width=True):
             if add_video_link(v_title_in, v_url_in):
-                st.success("Video link ගබඩා විය.")
+                st.success("සුරැකුණා!")
                 st.rerun()
-            else:
-                st.warning("වලංගු URL එකක් දෙන්න.")
 
     docs_uploads = st.file_uploader("📄 ලිපි / චක්‍රලේඛ (PDF):", type=["pdf"], accept_multiple_files=True, key=f"up_docs_pdf_{st.session_state.k_docs}")
     if docs_uploads:
@@ -1210,51 +1129,34 @@ with st.sidebar:
         st.session_state.k_docs += 1
         st.rerun()
 
-    prog_uploads = st.file_uploader("📅 වැඩසටහන් / කාලසටහන් (PDF):", type=["pdf"], accept_multiple_files=True, key=f"up_prog_pdf_{st.session_state.k_prog}")
+    prog_uploads = st.file_uploader("📅 වැඩසටහන් (PDF):", type=["pdf"], accept_multiple_files=True, key=f"up_prog_pdf_{st.session_state.k_prog}")
     if prog_uploads:
         for f in prog_uploads:
             save_uploaded_pdf(f, "programs")
         st.session_state.k_prog += 1
         st.rerun()
 
-    table_uploads = st.file_uploader("📊 Excel / CSV වගු ගොනු:", type=["xlsx", "xls", "csv"], accept_multiple_files=True, key=f"up_tables_{st.session_state.k_tbl}")
+    table_uploads = st.file_uploader("📊 Excel / CSV:", type=["xlsx", "xls", "csv"], accept_multiple_files=True, key=f"up_tables_{st.session_state.k_tbl}")
     if table_uploads:
         for f in table_uploads:
             save_uploaded_table(f)
         st.session_state.k_tbl += 1
         st.rerun()
 
-    st.markdown("**Google Sheets (සියලුම Tabs ගනී):**")
-    tab_single, tab_bulk = st.tabs(["තනි Sheet", "Sheets කිහිපයක්"])
-    with tab_single:
-        sheet_title_in = st.text_input("Sheet නම:", placeholder="උදා: 2026 වාර විභාග", key="s_title")
-        sheet_url_in = st.text_input("Google Sheet URL:", placeholder="https://docs.google.com/spreadsheets/d/...", key="s_url")
-        if st.button("💾 Google Sheet සුරකින්න", key="btn_save_single_sheet", use_container_width=True):
+    with st.expander("📊 Google Sheets"):
+        sheet_title_in = st.text_input("Sheet නම:", placeholder="වාර විභාග", key="s_title")
+        sheet_url_in = st.text_input("Sheet URL:", placeholder="https://docs.google.com/spreadsheets/d/...", key="s_url")
+        if st.button("💾 Sheet සුරකින්න", key="btn_save_single_sheet", use_container_width=True):
             if add_gsheet_item(sheet_title_in, sheet_url_in):
                 st.cache_data.clear()
-                st.success("Google Sheet ගබඩා විය.")
+                st.success("සුරැකුණා!")
                 st.rerun()
-            else:
-                st.warning("නිවැරදි Google Sheets URL එකක් දෙන්න.")
 
-    with tab_bulk:
-        bulk_sheets_in = st.text_area("පේළියකට එක බැගින් (නම | URL):", height=80, placeholder="වාර විභාග | https://docs.google.com/spreadsheets/d/...", key="s_bulk")
-        if st.button("💾 Sheets සියල්ල සුරකින්න", key="btn_save_bulk_sheets", use_container_width=True):
-            count = add_bulk_gsheets(bulk_sheets_in)
-            if count > 0:
-                st.cache_data.clear()
-                st.success(f"Sheets {count} ක් ගබඩා විය.")
-                st.rerun()
-            else:
-                st.warning("වලංගු URL හමු නොවීය.")
-
-    st.markdown("**🌐 වෙබ් අඩවි (Websites):**")
-    w_tab1, w_tab2 = st.tabs(["තනි Website", "Websites කිහිපයක්"])
-    with w_tab1:
-        web_title_in = st.text_input("නම (විකල්ප):", placeholder="පිරිවෙන් නිවේදන", key="w_title")
-        web_url_in = st.text_input("Website URL:", placeholder="https://example.com", key="w_url")
-        if st.button("🌐 Scan කර සුරකින්න", key="btn_scan_one_web", use_container_width=True):
-            with st.spinner("ස්කෑන් වෙමින්..."):
+    with st.expander("🌐 Websites"):
+        web_title_in = st.text_input("නම:", placeholder="නිවේදන", key="w_title")
+        web_url_in = st.text_input("URL:", placeholder="https://example.com", key="w_url")
+        if st.button("🌐 Scan කරන්න", key="btn_scan_one_web", use_container_width=True):
+            with st.spinner("Scan වෙමින්..."):
                 ok, msg = save_scanned_website(web_title_in, web_url_in)
             if ok:
                 st.success(msg)
@@ -1262,73 +1164,53 @@ with st.sidebar:
             else:
                 st.error(msg)
 
-    with w_tab2:
-        bulk_web_in = st.text_area("පේළියකට එක බැගින්:", height=80, placeholder="නිවේදන | https://example.com", key="w_bulk")
-        if st.button("🌐 Websites සියල්ල Scan කරන්න", key="btn_scan_bulk_web", use_container_width=True):
-            with st.spinner("ස්කෑන් වෙමින්..."):
-                cnt, errs = add_bulk_websites(bulk_web_in)
-            if cnt > 0:
-                st.success(f"Websites {cnt} ක් ගබඩා විය.")
-            for err in errs:
-                st.warning(err)
-            if cnt > 0:
-                st.rerun()
-
-    notes_box = st.text_area("📝 කාර්යාල සටහන්:", value=load_notes_text(), height=80, placeholder="විශේෂ නිවේදන හෝ සටහන්...")
+    notes_box = st.text_area("📝 සටහන්:", value=load_notes_text(), height=75, placeholder="කාර්යාල සටහන්...")
     if notes_box != load_notes_text():
         save_notes_text(notes_box)
-        sync_token_to_url(load_registry_raw(), notes_box)
 
     st.divider()
-    st.markdown("**🗑️ ගබඩා කළ දත්ත මකන්න**")
     reg_now = load_registry_raw()
-
     for im in reg_now["images"]:
         c1, c2 = st.columns([4, 1])
-        c1.write(f"🖼️ {im['orig_name']}")
+        c1.caption(f"🖼️ {im['orig_name']}")
         if c2.button("✕", key=f"del_{im['id']}"):
             delete_image_item(im["id"])
             st.rerun()
-
     for vd in reg_now["videos"]:
         c1, c2 = st.columns([4, 1])
-        c1.write(f"🎬 {vd['orig_name']}")
+        c1.caption(f"🎬 {vd['orig_name']}")
         if c2.button("✕", key=f"del_{vd['id']}"):
             delete_video_item(vd["id"])
             st.rerun()
-
     for p in reg_now["pdfs"]:
         c1, c2 = st.columns([4, 1])
-        c1.write(f"📄 {p['orig_name']}")
+        c1.caption(f"📄 {p['orig_name']}")
         if c2.button("✕", key=f"del_{p['id']}"):
             delete_pdf_item(p["id"])
             st.rerun()
-
     for s in reg_now["sheets"]:
         c1, c2 = st.columns([4, 1])
-        c1.write(f"🔗 {s['title']}")
+        c1.caption(f"🔗 {s['title']}")
         if c2.button("✕", key=f"del_{s['id']}"):
             delete_gsheet_item(s["id"])
             st.cache_data.clear()
             st.rerun()
-
     for w in reg_now["websites"]:
         c1, c2 = st.columns([4, 1])
-        c1.write(f"🌐 {w['title']}")
+        c1.caption(f"🌐 {w['title']}")
         if c2.button("✕", key=f"del_{w['id']}"):
             delete_website_item(w["id"])
             st.rerun()
-
     for t in reg_now["tables"]:
         c1, c2 = st.columns([4, 1])
-        c1.write(f"📊 {t['orig_name']}")
+        c1.caption(f"📊 {t['orig_name']}")
         if c2.button("✕", key=f"del_{t['id']}"):
             delete_table_item(t["id"])
             st.rerun()
 
 
 # ==========================================
-# Full Parallel Knowledge Assembly (Ultra-Fast)
+# Fast Safe Knowledge Assembly
 # ==========================================
 @st.cache_data(ttl=1800, show_spinner=False)
 def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
@@ -1366,20 +1248,11 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
             txt, p_stat = read_pdf_bytes_fast(f.read(), api_key)
         return ("pdf", p, txt, p_stat)
 
-    def _job_web(w: dict):
-        w_txt = (w.get("content") or "").strip()
-        if not w_txt and w.get("url"):
-            ok_w, _, w_scan = scan_website_url(w["url"])
-            if ok_w and w_scan:
-                w_txt = w_scan
-        return ("web", w, w_txt)
-
     def _job_sheet(s: dict):
         sdf, st_msg = load_gsheet_df(s["url"], s["title"])
         return ("sheet", s, sdf, st_msg)
 
-    # Run all I/O and OCR tasks concurrently in one thread pool
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futures = []
         for im in reg.get("images", []):
             futures.append(pool.submit(_job_image, im))
@@ -1387,8 +1260,6 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
             futures.append(pool.submit(_job_video, vd))
         for p in reg.get("pdfs", []):
             futures.append(pool.submit(_job_pdf, p))
-        for w in reg.get("websites", []):
-            futures.append(pool.submit(_job_web, w))
         for s in reg.get("sheets", []):
             futures.append(pool.submit(_job_sheet, s))
 
@@ -1403,22 +1274,22 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
             if kind == "img":
                 _, im, desc = res
                 img_descriptions[im["id"]] = desc
-                img_statuses.append((im["orig_name"], f"Vision Ready ({len(desc)} අකුරු)" if desc else "Saved"))
-                block = f"=== Image: {im['orig_name']} ===\n{desc or '[රූපය ගබඩා කර ඇත]'}"
+                img_statuses.append((im["orig_name"], "OK" if desc else "Saved"))
+                block = f"=== Image: {im['orig_name']} ===\n{desc}"
                 img_chunks.append(block)
                 text_sources.append((f"Image: {im['orig_name']}", block))
             elif kind == "vid_file":
                 _, vd, desc = res
                 vid_descriptions[vd["id"]] = desc
-                vid_statuses.append((vd["orig_name"], f"Video Ready ({len(desc)} අකුරු)" if desc else "Saved"))
-                block = f"=== Video: {vd['orig_name']} ===\n{desc or '[වීඩියෝ ගොනුව ගබඩා කර ඇත]'}"
+                vid_statuses.append((vd["orig_name"], "OK" if desc else "Saved"))
+                block = f"=== Video: {vd['orig_name']} ===\n{desc}"
                 vid_chunks.append(block)
                 text_sources.append((f"Video: {vd['orig_name']}", block))
             elif kind == "vid_link":
                 _, vd, url_val = res
                 vid_descriptions[vd["id"]] = url_val
-                vid_statuses.append((vd["orig_name"], f"Link ({url_val})"))
-                block = f"=== Video Link: {vd['orig_name']} ===\nURL: {url_val}"
+                vid_statuses.append((vd["orig_name"], url_val))
+                block = f"=== Video Link: {vd['orig_name']} ===\n{url_val}"
                 vid_chunks.append(block)
                 text_sources.append((f"Video Link: {vd['orig_name']}", block))
             elif kind == "pdf":
@@ -1426,42 +1297,38 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
                 pdf_texts[p["id"]] = txt
                 pdf_statuses.append((p["orig_name"], p_stat))
                 if txt:
-                    block = f"=== PDF: {p['orig_name']} ===\n{txt[:35000]}"
+                    block = f"=== PDF: {p['orig_name']} ===\n{txt[:25000]}"
                     text_sources.append((f"PDF: {p['orig_name']}", txt))
                     if p.get("category") == "programs":
                         prog_chunks.append(block)
                     else:
                         docs_chunks.append(block)
-            elif kind == "web":
-                _, w, w_txt = res
-                if w_txt:
-                    web_chunks.append(f"=== Website: {w['title']} ===\n{w_txt[:15000]}")
-                    text_sources.append((f"Website: {w['title']}", w_txt))
             elif kind == "sheet":
                 _, s_item, sdf, st_msg = res
                 sheet_statuses.append((s_item["title"], s_item["url"], st_msg))
                 if not sdf.empty:
                     table_frames.append(sdf)
 
+    for w in reg.get("websites", []):
+        w_txt = (w.get("content") or "").strip()
+        if w_txt:
+            web_chunks.append(f"=== Website: {w['title']} ===\n{w_txt[:12000]}")
+            text_sources.append((f"Website: {w['title']}", w_txt))
+
     for t in reg.get("tables", []):
         if os.path.exists(t["path"]):
-            mtime = os.path.getmtime(t["path"])
-            for tf in read_table_file_cached(t["path"], t["orig_name"], mtime):
+            for tf in read_table_file_cached(t["path"], t["orig_name"], os.path.getmtime(t["path"])):
                 table_frames.append(tf)
 
     df_combined = pd.concat(table_frames, ignore_index=True) if table_frames else pd.DataFrame()
     if not df_combined.empty:
         df_combined["_search_blob"] = df_combined.fillna("").astype(str).agg(" | ".join, axis=1).str.lower()
-
-    analytics_summary = build_table_analytics(table_frames)
-
-    if not df_combined.empty:
         sample_cols = [c for c in df_combined.columns if c != "_search_blob"]
-        sample_table_csv = df_combined[sample_cols].head(60).to_csv(index=False)
+        sample_table_csv = df_combined[sample_cols].head(50).to_csv(index=False)
     else:
         sample_table_csv = ""
 
-    notes_section = f"\n[අතිරේක සටහන්]: {notes_txt.strip()}" if notes_txt.strip() else ""
+    notes_section = f"\n[සටහන්]: {notes_txt.strip()}" if notes_txt.strip() else ""
 
     return {
         "pdf_statuses": pdf_statuses,
@@ -1470,12 +1337,11 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
         "sheet_statuses": sheet_statuses,
         "total_rows": len(df_combined),
         "sample_table_csv": sample_table_csv,
-        "analytics_summary": analytics_summary,
-        "docs_text": ("\n\n".join(docs_chunks)[:25000]) + notes_section,
-        "prog_text": "\n\n".join(prog_chunks)[:18000],
-        "img_text": "\n\n".join(img_chunks)[:12000],
-        "vid_text": "\n\n".join(vid_chunks)[:10000],
-        "web_text": "\n\n".join(web_chunks)[:12000],
+        "docs_text": ("\n\n".join(docs_chunks)[:20000]) + notes_section,
+        "prog_text": "\n\n".join(prog_chunks)[:14000],
+        "img_text": "\n\n".join(img_chunks)[:10000],
+        "vid_text": "\n\n".join(vid_chunks)[:8000],
+        "web_text": "\n\n".join(web_chunks)[:10000],
         "df_combined": df_combined,
         "text_sources": text_sources,
         "img_descriptions": img_descriptions,
@@ -1492,36 +1358,33 @@ all_text_sources: list[tuple[str, str]] = kb["text_sources"]
 
 def build_system_instruction(targeted_matches: str = "") -> str:
     return f"""
-ඔබ ශ්‍රී ලංකාවේ පිරිවෙනක කාර්යාල කටයුතු සඳහා සහාය වන අතිශය වේගවත්, නිවැරදි සිංහල AI සහායකයෙකි.
-ගෞරවයෙන් සහ කෙටියෙන් නිවැරදි පිළිතුරු දෙන්න. අවසානයේ `[මූලාශ්‍රය: ...]` සඳහන් කරන්න.
-මූලාශ්‍රවල නොමැති දෙයක් නම් එය ඇතුළත් කළ දත්තවල නොමැති බව පැහැදිලිව කියන්න.
+ඔබ ශ්‍රී ලංකාවේ පිරිවෙනක කාර්යාල කටයුතු සඳහා සහාය වන වේගවත් සිංහල AI සහායකයෙකි.
+ගෞරවයෙන්, පැහැදිලිව සහ කෙටියෙන් පිළිතුරු දෙන්න. අවසානයේ `[මූලාශ්‍රය: ...]` දමන්න.
+මූලාශ්‍රවල නොමැති දෙයක් නම් එය දත්තවල නොමැති බව කියන්න.
 
 වාර්තා PDF කිරීම:
-පරිශීලකයා යම් වාර්තාවක්, සාරාංශයක්, ලැයිස්තුවක් හෝ නිල සටහනක් (report / summary / list) ඉල්ලුවහොත් පිළිතුර අවසානයේ මෙසේ අසන්න:
-"📄 **මෙම වාර්තාව PDF ගොනුවක් ලෙස සකස් කර දෙන්නද?** (ඔව් / හදන්න යැයි පිළිතුරු දෙන්න)"
+පරිශීලකයා වාර්තාවක්, සාරාංශයක් හෝ ලැයිස්තුවක් ඉල්ලුවහොත් පිළිතුර අවසානයේ මෙසේ අසන්න:
+"📄 **මෙම වාර්තාව PDF ගොනුවක් ලෙස සකස් කර දෙන්නද?** (ඔව් / හදන්න යැයි කියන්න)"
 
 {targeted_matches}
 
-=== වගු සහ Google Sheets සාරාංශය ===
-{kb["analytics_summary"] or "වගු සාරාංශ නැත."}
+=== වගු දත්ත ===
+{kb["sample_table_csv"] or "නැත"}
 
-=== වගු දත්ත (පේළි 60 දක්වා) ===
-{kb["sample_table_csv"] or "වගු ගබඩා කර නැත."}
+=== PDF ලේඛන සහ සටහන් ===
+{kb["docs_text"] or "නැත"}
 
-=== ලිපි ලේඛන (PDFs) සහ සටහන් ===
-{kb["docs_text"] or "PDF ගබඩා කර නැත."}
+=== වැඩසටහන් PDF ===
+{kb["prog_text"] or "නැත"}
 
-=== වැඩසටහන් (PDFs) ===
-{kb["prog_text"] or "වැඩසටහන් PDF ගබඩා කර නැත."}
+=== ඡායාරූප ===
+{kb["img_text"] or "නැත"}
 
-=== ඡායාරූප / Images ===
-{kb["img_text"] or "ඡායාරූප නැත."}
-
-=== වීඩියෝ / Videos ===
-{kb["vid_text"] or "වීඩියෝ නැත."}
+=== වීඩියෝ ===
+{kb["vid_text"] or "නැත"}
 
 === වෙබ් අඩවි ===
-{kb["web_text"] or "වෙබ් අඩවි නැත."}
+{kb["web_text"] or "නැත"}
 """
 
 
@@ -1533,13 +1396,13 @@ if "pending_report" not in st.session_state:
 
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav"):
     if not api_key:
-        st.warning("වම් පස Sidebar (`>`) විවෘත කර Gemini API Key එක ඇතුළත් කරන්න.")
+        st.warning("ඉහළ වම් කෙළවරේ (`>`) Menu එක ඔබා Gemini API Key එක දෙන්න.")
         return
 
     if user_text and st.session_state.get("pending_report") and is_affirmative_pdf_reply(user_text):
         rep = st.session_state["pending_report"]
         pdf_bytes_out = generate_report_pdf_bytes(rep["title"], rep["content"])
-        reply_msg = f"ඔබ ඉල්ලූ **{rep['title']}** PDF ගොනුව සකස් කර ඇත. පහත බොත්තම ඔබා බාගත කරගන්න."
+        reply_msg = f"**{rep['title']}** PDF වාර්තාව සකස් කර ඇත."
         mp3_bytes = text_to_sinhala_audio_cached(reply_msg, voice_id, voice_rate, voice_pitch) if auto_speak else b""
         st.session_state.messages.append(
             {
@@ -1569,7 +1432,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     prompt_text = (
         user_text.strip()
         if user_text and user_text.strip()
-        else "ගබඩා කර ඇති ලිපි ලේඛන, වගු වාර්තා, ඡායාරූප, වීඩියෝ සහ Websites ඇසුරෙන් මෙම කටහඬ ප්‍රශ්නයට පිළිතුරු දෙන්න."
+        else "ගබඩා කර ඇති දත්ත ඇසුරෙන් මෙම කටහඬ ප්‍රශ්නයට පිළිතුරු දෙන්න."
     )
     current_parts.append(types.Part.from_text(text=prompt_text))
     contents.append(types.Content(role="user", parts=current_parts))
@@ -1577,11 +1440,10 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     targeted_hits = deep_keyword_search(user_text, df_combined_tables, all_text_sources)
     sys_prompt = build_system_instruction(targeted_hits)
 
-    # Stream reply live so user sees words immediately with zero waiting lag
     with st.chat_message("user", avatar="👤"):
         st.write(user_text.strip() if user_text and user_text.strip() else "🎙️ [කටහඬ ප්‍රශ්නය]")
 
-    with st.chat_message("assistant", avatar="✨"):
+    with st.chat_message("assistant", avatar="✦"):
         placeholder = st.empty()
         full_reply = ""
         try:
@@ -1596,7 +1458,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
             reply = full_reply.strip() or "පිළිතුරක් සකස් කළ නොහැකි විය."
             placeholder.markdown(reply)
         except Exception as e:
-            st.error(f"දෝෂයක් ඇති විය: {e}")
+            st.error(f"දෝෂයක්: {e}")
             return
 
     report_triggers = ["වාර්තා", "වාර්තාව", "සාරාංශ", "ලැයිස්තු", "report", "summary", "pdf ගොනුවක් ලෙස"]
@@ -1631,15 +1493,17 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# Mobile App Interface
+# Gemini-Like Mobile App Interface
 # ==========================================
 st.markdown(
     """
-<div class="app-topbar">
-    <div>
-        <div class="app-badge">⚡ PIRIVEN TURBO AI</div>
-        <h1 class="app-title">පිරිවෙන් කාර්යාල සහායකයා</h1>
-        <div class="app-sub">Instant Streaming • Parallel OCR • PDF Report Export</div>
+<div class="gemini-header">
+    <div class="gemini-brand">
+        <div class="gemini-spark">✦</div>
+        <div>
+            <div class="gemini-name">පිරිවෙන් AI</div>
+            <div class="gemini-tag">Mobile Smart Assistant</div>
+        </div>
     </div>
 </div>
 """,
@@ -1650,67 +1514,45 @@ m1, m2, m3, m4 = st.columns(4)
 m1.metric("Sheets", f"{len(reg_active['sheets'])}")
 m2.metric("පේළි", f"{kb['total_rows']}")
 m3.metric("PDF / Photos", f"{len(reg_active['pdfs']) + len(reg_active['images'])}")
-m4.metric("Videos / Web", f"{len(reg_active['videos']) + len(reg_active['websites'])}")
+m4.metric("Videos", f"{len(reg_active['videos'])}")
 
 if not st.session_state.messages:
-    st.caption("⚡ ඉක්මන් ප්‍රශ්න (Tap to ask):")
-    c_q1, c_q2, c_q3 = st.columns(3)
-    with c_q1:
+    st.markdown(
+        """
+<div class="gemini-hero">
+    <div class="gemini-hello">ආයුබෝවන්, මම සූදානම්</div>
+    <div class="gemini-sub">පහත අයිකන් ඔබන්න නැතිනම් පහළින් ප්‍රශ්නයක් අසන්න</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    a1, a2 = st.columns(2)
+    with a1:
         if st.button("📊 වගු වාර්තාව", use_container_width=True):
-            handle_turn("සියලුම Google Sheets සහ වගු වල සම්පූර්ණ වාර්තාවක් සහ සාරාංශයක් දෙන්න.")
+            handle_turn("සියලුම Google Sheets සහ වගු වල සාරාංශ වාර්තාවක් දෙන්න.")
             st.rerun()
-    with c_q2:
-        if st.button("📄 PDF ලේඛන බලන්න", use_container_width=True):
-            handle_turn("ගබඩා කර ඇති සියලුම PDF ලේඛන ඇතුළත ඇති කරුණු පරීක්ෂා කර සාරාංශ වාර්තාවක් දෙන්න.")
+        if st.button("🎬 වීඩියෝ බලන්න", use_container_width=True):
+            handle_turn("ගබඩා කර ඇති වීඩියෝ වල ඇති තොරතුරු මොනවාද?")
             st.rerun()
-    with c_q3:
-        if st.button("🎬📝 Videos & සටහන්", use_container_width=True):
-            handle_turn("කාර්යාල සටහන්, වෙබ් අඩවි සහ වීඩියෝ වල ඇති වැදගත් තොරතුරු මොනවාද?")
+    with a2:
+        if st.button("📄 PDF ලේඛන", use_container_width=True):
+            handle_turn("ගබඩා කර ඇති PDF ලේඛනවල ඇති කරුණු පරීක්ෂා කර සාරාංශයක් දෙන්න.")
             st.rerun()
-
-current_token = pack_data_token(reg_active, notes_box)
-share_url = f"https://piriven-ai-fnsmdqugwo26ygxcpavmng.streamlit.app/?d={current_token}"
-
-with st.expander("🔗 Browser Share & සියලුම දත්ත පරීක්ෂාව"):
-    t_share, t_inspect = st.tabs(["📲 Share Link / Code", "🔍 සියලු දත්ත පරීක්ෂාව"])
-    with t_share:
-        st.code(share_url, language="text")
-        paste_code = st.text_input("Sync Code paste කරන්න:", value="", key="paste_sync_code")
-        if st.button("📥 Code Load කරන්න", key="btn_load_sync_code"):
-            unpacked_in = unpack_data_token(paste_code)
-            if unpacked_in:
-                apply_unpacked_data_to_storage(unpacked_in)
-                st.cache_data.clear()
-                st.success("දත්ත Load විය!")
-                st.rerun()
-            else:
-                st.warning("වලංගු Sync Code එකක් දෙන්න.")
-
-    with t_inspect:
-        for st_title, _, st_msg in kb["sheet_statuses"]:
-            st.write(f"- 🔗 **{st_title}**: {st_msg}")
-        for p_name, p_st in kb["pdf_statuses"]:
-            st.write(f"- 📄 **{p_name}**: {p_st}")
-        for im_name, im_st in kb["img_statuses"]:
-            st.write(f"- 🖼️ **{im_name}**: {im_st}")
-        for vd_name, vd_st in kb["vid_statuses"]:
-            st.write(f"- 🎬 **{vd_name}**: {vd_st}")
-        for w in reg_active["websites"]:
-            st.write(f"- 🌐 **{w['title']}** ({w.get('chars', 0)} අකුරු)")
-        if not df_combined_tables.empty:
-            preview_cols = [c for c in df_combined_tables.columns if c != "_search_blob"]
-            st.dataframe(df_combined_tables[preview_cols].head(30), use_container_width=True)
+        if st.button("📝 සටහන් & Web", use_container_width=True):
+            handle_turn("කාර්යාල සටහන් සහ වෙබ් අඩවි වල වැදගත් කරුණු මොනවාද?")
+            st.rerun()
 
 for idx, item in enumerate(st.session_state.messages):
     with st.chat_message("user", avatar="👤"):
         st.write(item["q"])
-    with st.chat_message("assistant", avatar="✨"):
+    with st.chat_message("assistant", avatar="✦"):
         st.write(item["a"])
 
         if item.get("generated_pdf"):
             gpdf = item["generated_pdf"]
             st.download_button(
-                "📥 සකස් කළ PDF වාර්තාව බාගත කරන්න",
+                "📥 PDF වාර්තාව බාගත කරන්න",
                 data=gpdf["bytes"],
                 file_name=gpdf["filename"],
                 mime="application/pdf",
@@ -1719,7 +1561,7 @@ for idx, item in enumerate(st.session_state.messages):
 
         if item.get("images"):
             st.caption("🖼️ අදාළ ඡායාරූප:")
-            img_cols = st.columns(min(3, len(item["images"])))
+            img_cols = st.columns(min(2, len(item["images"])))
             for i_col, im_obj in zip(img_cols, item["images"]):
                 if os.path.exists(im_obj["path"]):
                     with i_col:
@@ -1735,13 +1577,13 @@ for idx, item in enumerate(st.session_state.messages):
                     st.video(vd_obj["url"])
 
         if item.get("pdfs"):
-            st.caption("📄 අදාළ මූලාශ්‍ර PDF ලේඛන:")
+            st.caption("📄 අදාළ PDF:")
             for pf_obj in item["pdfs"]:
                 if os.path.exists(pf_obj["path"]):
                     with open(pf_obj["path"], "rb") as pf_f:
                         pdf_bytes_dl = pf_f.read()
                     st.download_button(
-                        f"📥 {pf_obj['orig_name']} බාගත කරන්න",
+                        f"📥 {pf_obj['orig_name']}",
                         data=pdf_bytes_dl,
                         file_name=pf_obj["orig_name"],
                         mime="application/pdf",
@@ -1752,26 +1594,14 @@ for idx, item in enumerate(st.session_state.messages):
             st.audio(item["mp3"], format="audio/mp3", autoplay=(idx == len(st.session_state.messages) - 1))
 
 if st.session_state.messages:
-    col_clr, col_dl = st.columns([1, 1])
-    with col_clr:
-        if st.button("🗑️ නව සංවාදයක්", use_container_width=True):
-            st.session_state.messages = []
-            st.session_state.pending_report = None
-            st.rerun()
-    with col_dl:
-        chat_export_txt = "\n\n" + ("=" * 40 + "\n\n").join(
-            [f"ප්‍රශ්නය: {m['q']}\n\nපිළිතුර:\n{m['a']}" for m in st.session_state.messages]
-        )
-        st.download_button(
-            "📥 සංවාදය (.txt)",
-            data=chat_export_txt.encode("utf-8"),
-            file_name="piriven_mobile_chat.txt",
-            mime="text/plain",
-            use_container_width=True,
-        )
+    if st.button("✦ නව සංවාදයක් (New Chat)", use_container_width=True):
+        st.session_state.messages = []
+        st.session_state.pending_report = None
+        st.rerun()
 
+# Gemini-style Bottom Input Bar (Text + Mic)
 chat_submission = st.chat_input(
-    "✨ ප්‍රශ්නයක් අසන්න හෝ Mic ඔබන්න...",
+    "✦ පිරිවෙන් AI වෙතින් අසන්න...",
     accept_audio=True,
     key="office_chat_input",
 )
