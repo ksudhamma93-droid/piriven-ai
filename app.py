@@ -41,7 +41,7 @@ st.set_page_config(
     page_title="පිරිවෙන් AI",
     page_icon="🤖",
     layout="centered",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded",
 )
 
 # ==========================================
@@ -77,7 +77,17 @@ html, body, [class*="css"] {
 
 header[data-testid="stHeader"] {
     background: transparent !important;
-    height: 2.6rem !important;
+    height: 2.8rem !important;
+    visibility: visible !important;
+    display: flex !important;
+}
+
+[data-testid="collapsedControl"],
+button[kind="header"] {
+    visibility: visible !important;
+    display: flex !important;
+    opacity: 1 !important;
+    z-index: 999999 !important;
 }
 
 .gemini-appbar {
@@ -211,6 +221,8 @@ div[data-testid="stChatInput"] textarea {
 for k in ["k_docs", "k_prog", "k_tbl", "k_img", "k_vid"]:
     if k not in st.session_state:
         st.session_state[k] = 0
+if "runtime_api_key" not in st.session_state:
+    st.session_state["runtime_api_key"] = ""
 
 
 def _get_secret(key: str, default: str = "") -> str:
@@ -1051,91 +1063,112 @@ def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -
         return b""
 
 
-# ==========================================
-# Sidebar: Controls & Data Manager
-# ==========================================
-api_key = _get_secret("GEMINI_API_KEY", "")
+def render_data_controls(location_prefix: str) -> str:
+    """Render API key and data upload controls in either sidebar or main page."""
+    secret_key = _get_secret("GEMINI_API_KEY", "")
+    active_key = secret_key or st.session_state.get("runtime_api_key", "")
 
-with st.sidebar:
-    st.markdown("### 🤖 පිරිවෙන් AI Menu")
-    if api_key:
+    if active_key:
         st.success("AI සක්‍රියයි")
     else:
-        api_key = st.text_input("Gemini API Key:", value="", type="password", placeholder="AIza...").strip()
+        entered_key = st.text_input(
+            "Gemini API Key:",
+            value=st.session_state.get("runtime_api_key", ""),
+            type="password",
+            placeholder="AIza...",
+            key=f"api_key_{location_prefix}",
+        ).strip()
+        if entered_key != st.session_state.get("runtime_api_key", ""):
+            st.session_state["runtime_api_key"] = entered_key
+            active_key = entered_key
 
-    if st.button("🔄 දත්ත නැවුම් කරන්න", use_container_width=True):
+    if st.button("🔄 දත්ත නැවුම් කරන්න", key=f"btn_refresh_{location_prefix}", use_container_width=True):
         st.cache_data.clear()
         rescan_all_websites()
         st.success("නැවුම් විය!")
         st.rerun()
 
-    st.divider()
-    st.markdown("**🎙️ කටහඬ**")
-    voice_label = st.selectbox("කටහඬ:", ["සමීර (පිරිමි)", "තිලිණි (කාන්තා)"])
-    voice_id = "si-LK-SameeraNeural" if "සමීර" in voice_label else "si-LK-ThiliniNeural"
-    voice_pitch = "-2Hz" if "සමීර" in voice_label else "-1Hz"
-    voice_rate = st.select_slider("වේගය:", ["-10%", "-6%", "0%", "+5%", "+10%"], value="+5%")
-    auto_speak = st.checkbox("Auto-TTS (හඬින් කියවන්න)", value=False)
-
-    st.divider()
-    st.markdown("**➕ දත්ත එකතු කරන්න**")
-
-    img_uploads = st.file_uploader("🖼️ ඡායාරූප:", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key=f"up_imgs_{st.session_state.k_img}")
+    img_uploads = st.file_uploader(
+        "🖼️ ඡායාරූප:",
+        type=["png", "jpg", "jpeg", "webp"],
+        accept_multiple_files=True,
+        key=f"up_imgs_{location_prefix}_{st.session_state.k_img}",
+    )
     if img_uploads:
         for f in img_uploads:
             save_uploaded_image(f)
         st.session_state.k_img += 1
         st.rerun()
 
-    vid_uploads = st.file_uploader("🎬 වීඩියෝ:", type=["mp4", "mov", "webm", "mkv"], accept_multiple_files=True, key=f"up_vids_{st.session_state.k_vid}")
+    vid_uploads = st.file_uploader(
+        "🎬 වීඩියෝ:",
+        type=["mp4", "mov", "webm", "mkv"],
+        accept_multiple_files=True,
+        key=f"up_vids_{location_prefix}_{st.session_state.k_vid}",
+    )
     if vid_uploads:
         for f in vid_uploads:
             save_uploaded_video(f)
         st.session_state.k_vid += 1
         st.rerun()
 
-    with st.expander("🔗 YouTube / Video Link"):
-        v_title_in = st.text_input("නම:", placeholder="වීඩියෝ නම", key="v_title")
-        v_url_in = st.text_input("URL:", placeholder="https://youtu.be/...", key="v_url")
-        if st.button("💾 Link සුරකින්න", key="btn_save_vid_link", use_container_width=True):
+    with st.expander("🔗 YouTube / Video Link", expanded=False):
+        v_title_in = st.text_input("නම:", placeholder="වීඩියෝ නම", key=f"v_title_{location_prefix}")
+        v_url_in = st.text_input("URL:", placeholder="https://youtu.be/...", key=f"v_url_{location_prefix}")
+        if st.button("💾 Link සුරකින්න", key=f"btn_save_vid_link_{location_prefix}", use_container_width=True):
             if add_video_link(v_title_in, v_url_in):
                 st.success("සුරැකුණා!")
                 st.rerun()
 
-    docs_uploads = st.file_uploader("📄 ලිපි / චක්‍රලේඛ (PDF):", type=["pdf"], accept_multiple_files=True, key=f"up_docs_pdf_{st.session_state.k_docs}")
+    docs_uploads = st.file_uploader(
+        "📄 ලිපි / චක්‍රලේඛ (PDF):",
+        type=["pdf"],
+        accept_multiple_files=True,
+        key=f"up_docs_pdf_{location_prefix}_{st.session_state.k_docs}",
+    )
     if docs_uploads:
         for f in docs_uploads:
             save_uploaded_pdf(f, "docs")
         st.session_state.k_docs += 1
         st.rerun()
 
-    prog_uploads = st.file_uploader("📅 වැඩසටහන් (PDF):", type=["pdf"], accept_multiple_files=True, key=f"up_prog_pdf_{st.session_state.k_prog}")
+    prog_uploads = st.file_uploader(
+        "📅 වැඩසටහන් (PDF):",
+        type=["pdf"],
+        accept_multiple_files=True,
+        key=f"up_prog_pdf_{location_prefix}_{st.session_state.k_prog}",
+    )
     if prog_uploads:
         for f in prog_uploads:
             save_uploaded_pdf(f, "programs")
         st.session_state.k_prog += 1
         st.rerun()
 
-    table_uploads = st.file_uploader("📊 Excel / CSV:", type=["xlsx", "xls", "csv"], accept_multiple_files=True, key=f"up_tables_{st.session_state.k_tbl}")
+    table_uploads = st.file_uploader(
+        "📊 Excel / CSV:",
+        type=["xlsx", "xls", "csv"],
+        accept_multiple_files=True,
+        key=f"up_tables_{location_prefix}_{st.session_state.k_tbl}",
+    )
     if table_uploads:
         for f in table_uploads:
             save_uploaded_table(f)
         st.session_state.k_tbl += 1
         st.rerun()
 
-    with st.expander("📊 Google Sheets"):
-        sheet_title_in = st.text_input("Sheet නම:", placeholder="වාර විභාග", key="s_title")
-        sheet_url_in = st.text_input("Sheet URL:", placeholder="https://docs.google.com/spreadsheets/d/...", key="s_url")
-        if st.button("💾 Sheet සුරකින්න", key="btn_save_single_sheet", use_container_width=True):
+    with st.expander("📊 Google Sheets", expanded=False):
+        sheet_title_in = st.text_input("Sheet නම:", placeholder="වාර විභාග", key=f"s_title_{location_prefix}")
+        sheet_url_in = st.text_input("Sheet URL:", placeholder="https://docs.google.com/spreadsheets/d/...", key=f"s_url_{location_prefix}")
+        if st.button("💾 Sheet සුරකින්න", key=f"btn_save_single_sheet_{location_prefix}", use_container_width=True):
             if add_gsheet_item(sheet_title_in, sheet_url_in):
                 st.cache_data.clear()
                 st.success("සුරැකුණා!")
                 st.rerun()
 
-    with st.expander("🌐 Websites"):
-        web_title_in = st.text_input("නම:", placeholder="නිවේදන", key="w_title")
-        web_url_in = st.text_input("URL:", placeholder="https://example.com", key="w_url")
-        if st.button("🌐 Scan කරන්න", key="btn_scan_one_web", use_container_width=True):
+    with st.expander("🌐 Websites", expanded=False):
+        web_title_in = st.text_input("නම:", placeholder="නිවේදන", key=f"w_title_{location_prefix}")
+        web_url_in = st.text_input("URL:", placeholder="https://example.com", key=f"w_url_{location_prefix}")
+        if st.button("🌐 Scan කරන්න", key=f"btn_scan_one_web_{location_prefix}", use_container_width=True):
             with st.spinner("Scan වෙමින්..."):
                 ok, msg = save_scanned_website(web_title_in, web_url_in)
             if ok:
@@ -1144,47 +1177,72 @@ with st.sidebar:
             else:
                 st.error(msg)
 
-    notes_box = st.text_area("📝 සටහන්:", value=load_notes_text(), height=75, placeholder="කාර්යාල සටහන්...")
-    if notes_box != load_notes_text():
+    current_notes = load_notes_text()
+    notes_box = st.text_area(
+        "📝 සටහන්:",
+        value=current_notes,
+        height=75,
+        placeholder="කාර්යාල සටහන්...",
+        key=f"notes_box_{location_prefix}",
+    )
+    if notes_box != current_notes:
         save_notes_text(notes_box)
+
+    return active_key
+
+
+# ==========================================
+# Sidebar: Controls & Data Manager
+# ==========================================
+with st.sidebar:
+    st.markdown("### 🤖 පිරිවෙන් AI Menu")
+    sidebar_key = render_data_controls("sidebar")
+
+    st.divider()
+    st.markdown("**🎙️ කටහඬ**")
+    voice_label = st.selectbox("කටහඬ:", ["සමීර (පිරිමි)", "තිලිණි (කාන්තා)"], key="sb_voice_label")
+    voice_id = "si-LK-SameeraNeural" if "සමීර" in voice_label else "si-LK-ThiliniNeural"
+    voice_pitch = "-2Hz" if "සමීර" in voice_label else "-1Hz"
+    voice_rate = st.select_slider("වේගය:", ["-10%", "-6%", "0%", "+5%", "+10%"], value="+5%", key="sb_voice_rate")
+    auto_speak = st.checkbox("Auto-TTS (හඬින් කියවන්න)", value=False, key="sb_auto_speak")
 
     st.divider()
     reg_now = load_registry_raw()
     for im in reg_now["images"]:
         c1, c2 = st.columns([4, 1])
         c1.caption(f"🖼️ {im['orig_name']}")
-        if c2.button("✕", key=f"del_{im['id']}"):
+        if c2.button("✕", key=f"del_sb_{im['id']}"):
             delete_image_item(im["id"])
             st.rerun()
     for vd in reg_now["videos"]:
         c1, c2 = st.columns([4, 1])
         c1.caption(f"🎬 {vd['orig_name']}")
-        if c2.button("✕", key=f"del_{vd['id']}"):
+        if c2.button("✕", key=f"del_sb_{vd['id']}"):
             delete_video_item(vd["id"])
             st.rerun()
     for p in reg_now["pdfs"]:
         c1, c2 = st.columns([4, 1])
         c1.caption(f"📄 {p['orig_name']}")
-        if c2.button("✕", key=f"del_{p['id']}"):
+        if c2.button("✕", key=f"del_sb_{p['id']}"):
             delete_pdf_item(p["id"])
             st.rerun()
     for s in reg_now["sheets"]:
         c1, c2 = st.columns([4, 1])
         c1.caption(f"🔗 {s['title']}")
-        if c2.button("✕", key=f"del_{s['id']}"):
+        if c2.button("✕", key=f"del_sb_{s['id']}"):
             delete_gsheet_item(s["id"])
             st.cache_data.clear()
             st.rerun()
     for w in reg_now["websites"]:
         c1, c2 = st.columns([4, 1])
         c1.caption(f"🌐 {w['title']}")
-        if c2.button("✕", key=f"del_{w['id']}"):
+        if c2.button("✕", key=f"del_sb_{w['id']}"):
             delete_website_item(w["id"])
             st.rerun()
     for t in reg_now["tables"]:
         c1, c2 = st.columns([4, 1])
         c1.caption(f"📊 {t['orig_name']}")
-        if c2.button("✕", key=f"del_{t['id']}"):
+        if c2.button("✕", key=f"del_sb_{t['id']}"):
             delete_table_item(t["id"])
             st.rerun()
 
@@ -1321,6 +1379,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
 
 
 reg_active = load_registry_raw()
+notes_active = load_notes_text()
 
 st.markdown(
 """
@@ -1337,7 +1396,12 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_box)
+with st.expander("⚙️ API Key & දත්ත එකතු කරන්න (Main Page)", expanded=not bool(sidebar_key)):
+    main_key = render_data_controls("main")
+
+api_key = sidebar_key or main_key or _get_secret("GEMINI_API_KEY", "") or st.session_state.get("runtime_api_key", "")
+
+kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_active)
 df_combined_tables: pd.DataFrame = kb["df_combined"]
 all_text_sources: list[tuple[str, str]] = kb["text_sources"]
 
@@ -1382,7 +1446,7 @@ if "pending_report" not in st.session_state:
 
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav", attached_files=None):
     if not api_key:
-        st.warning("ඉහළ වම් කෙළවරේ Menu එක ඔබා Gemini API Key එක දෙන්න.")
+        st.warning("Gemini API Key එක ඇතුළත් කරන්න (ඉහළ 'API Key & දත්ත එකතු කරන්න' හෝ වම් Menu එකෙන්).")
         return
 
     if user_text and st.session_state.get("pending_report") and is_affirmative_pdf_reply(user_text):
