@@ -7,7 +7,6 @@ import zlib
 import base64
 import hashlib
 import asyncio
-from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import pandas as pd
@@ -46,14 +45,16 @@ st.set_page_config(
 )
 
 # ==========================================
-# Gemini-Style Native Mobile App CSS
+# Gemini-Style Native Mobile App UI & PWA CSS
 # ==========================================
 st.markdown(
     """
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-title" content="පිරිවෙන් AI">
+<meta name="theme-color" content="#0b0f19">
 <style>
 :root {
     --sat: env(safe-area-inset-top, 0px);
@@ -61,34 +62,42 @@ st.markdown(
 }
 
 html, body, [class*="css"] {
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
+    font-family: 'Google Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: contain;
 }
 
 .block-container {
-    max-width: 760px !important;
-    padding-top: calc(0.85rem + var(--sat)) !important;
+    max-width: 720px !important;
+    padding-top: calc(0.6rem + var(--sat)) !important;
     padding-bottom: calc(6.5rem + var(--sab)) !important;
     padding-left: 0.85rem !important;
     padding-right: 0.85rem !important;
 }
 
-#MainMenu, footer {visibility: hidden;}
+/* Hide Streamlit Chrome Branding for Native App Look */
+#MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
+    display: none !important;
+    visibility: hidden !important;
+}
 header[data-testid="stHeader"] {
     background: transparent !important;
+    height: 2.6rem !important;
 }
 
-/* Gemini-like Top App Header */
-.gemini-header {
+/* Gemini Top App Bar */
+.gemini-appbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.65rem 0.9rem;
-    border-radius: 22px;
-    background: rgba(128, 128, 128, 0.08);
-    border: 1px solid rgba(128, 128, 128, 0.16);
-    margin-bottom: 1rem;
+    padding: 0.55rem 0.9rem;
+    border-radius: 24px;
+    background: rgba(130, 140, 160, 0.08);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(130, 140, 160, 0.16);
+    margin-bottom: 0.85rem;
 }
 .gemini-brand {
     display: flex;
@@ -96,94 +105,105 @@ header[data-testid="stHeader"] {
     gap: 10px;
 }
 .gemini-spark {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border-radius: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.2rem;
-    background: linear-gradient(135deg, #4285F4, #9B72CB, #D96570);
+    font-size: 1.15rem;
+    background: linear-gradient(135deg, #4285F4 0%, #9B72CB 50%, #D96570 100%);
     color: #fff;
     font-weight: 700;
+    box-shadow: 0 4px 12px rgba(155, 114, 203, 0.35);
 }
 .gemini-name {
-    font-size: 1.05rem;
+    font-size: 1.02rem;
     font-weight: 700;
     line-height: 1.15;
 }
-.gemini-tag {
-    font-size: 0.72rem;
-    opacity: 0.72;
+.gemini-badge {
+    font-size: 0.7rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(66, 133, 244, 0.14);
+    color: #60a5fa;
+    font-weight: 600;
 }
 
-/* Gemini Welcome Hero */
+/* Gemini Greeting Hero */
 .gemini-hero {
-    padding: 1.2rem 0.4rem 0.6rem 0.4rem;
+    padding: 1.1rem 0.25rem 0.5rem 0.25rem;
 }
 .gemini-hello {
-    font-size: 1.75rem;
+    font-size: 1.72rem;
     font-weight: 700;
-    line-height: 1.2;
-    background: linear-gradient(90deg, #4285F4 0%, #9B72CB 50%, #D96570 100%);
+    line-height: 1.25;
+    background: linear-gradient(90deg, #4285F4 0%, #9B72CB 52%, #D96570 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.25rem;
 }
 .gemini-sub {
     font-size: 0.92rem;
-    opacity: 0.78;
-    margin-bottom: 0.9rem;
+    opacity: 0.75;
+    margin-bottom: 0.75rem;
 }
 
-/* Stat Pills */
+/* Compact Mobile Metrics */
 div[data-testid="stMetric"] {
-    background: rgba(128, 128, 128, 0.06);
-    border: 1px solid rgba(128, 128, 128, 0.15);
+    background: rgba(130, 140, 160, 0.06);
+    border: 1px solid rgba(130, 140, 160, 0.14);
     border-radius: 16px;
-    padding: 7px 9px;
+    padding: 6px 8px;
 }
 div[data-testid="stMetricLabel"] {
-    font-size: 0.72rem !important;
+    font-size: 0.68rem !important;
 }
 div[data-testid="stMetricValue"] {
-    font-size: 1.02rem !important;
+    font-size: 0.98rem !important;
     font-weight: 700 !important;
 }
 
-/* App-like Action Buttons */
+/* Gemini Prompt Suggestion Chips */
 div.stButton > button, div.stDownloadButton > button {
-    border-radius: 18px !important;
-    min-height: 44px !important;
-    padding: 0.5rem 0.85rem !important;
+    border-radius: 20px !important;
+    min-height: 46px !important;
+    padding: 0.55rem 0.9rem !important;
     font-size: 0.86rem !important;
     font-weight: 600 !important;
-    border: 1px solid rgba(128, 128, 128, 0.2) !important;
-    transition: transform 0.12s ease !important;
+    border: 1px solid rgba(130, 140, 160, 0.22) !important;
+    background: rgba(130, 140, 160, 0.06) !important;
+    transition: all 0.15s ease !important;
+    text-align: left !important;
 }
 div.stButton > button:active {
     transform: scale(0.97) !important;
+    background: rgba(155, 114, 203, 0.18) !important;
 }
 
-/* Chat Bubbles */
+/* Chat Message Bubbles */
 div[data-testid="stChatMessage"] {
     border-radius: 22px !important;
     padding: 0.85rem 1rem !important;
-    margin-bottom: 0.7rem !important;
-    border: 1px solid rgba(128, 128, 128, 0.14);
+    margin-bottom: 0.65rem !important;
+    border: 1px solid rgba(130, 140, 160, 0.14);
 }
 
-/* Gemini-style Bottom Chat Input Bar */
+/* Gemini Floating Pill Input Bar */
 div[data-testid="stChatInput"] {
-    border-radius: 28px !important;
-    margin-bottom: calc(4px + var(--sab)) !important;
-    border: 1px solid rgba(155, 114, 203, 0.35) !important;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16) !important;
+    border-radius: 30px !important;
+    margin-bottom: calc(6px + var(--sab)) !important;
+    border: 1.5px solid rgba(155, 114, 203, 0.45) !important;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22) !important;
+}
+div[data-testid="stChatInput"] textarea {
+    font-size: 16px !important; /* Prevents iOS/Android Chrome auto-zoom on tap */
 }
 
 @media (max-width: 640px) {
-    .gemini-hello { font-size: 1.48rem; }
-    .block-container { padding-left: 0.65rem !important; padding-right: 0.65rem !important; }
+    .gemini-hello { font-size: 1.45rem; }
+    .block-container { padding-left: 0.6rem !important; padding-right: 0.6rem !important; }
 }
 </style>
 """,
@@ -237,7 +257,7 @@ def _ensure_sinhala_font() -> str:
     if not os.path.exists(font_path):
         url = "https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansSinhala/NotoSansSinhala-Regular.ttf"
         try:
-            r = requests.get(url, timeout=8)
+            r = requests.get(url, timeout=6)
             if r.status_code == 200 and len(r.content) > 10000:
                 with open(font_path, "wb") as f:
                     f.write(r.content)
@@ -315,18 +335,8 @@ def scan_website_url(url: str) -> tuple[bool, str, str]:
 
 
 # ==========================================
-# Portable Data Pack (No Chrome URL Loop)
+# Portable Data Pack (Safe Single-Run)
 # ==========================================
-def pack_data_token(reg: dict, notes_txt: str) -> str:
-    payload = {
-        "s": [{"title": s.get("title", ""), "url": s.get("url", "")} for s in reg.get("sheets", [])],
-        "w": [{"title": w.get("title", ""), "url": w.get("url", "")} for w in reg.get("websites", [])],
-        "n": notes_txt or "",
-    }
-    raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(zlib.compress(raw_bytes, level=9)).decode("ascii").rstrip("=")
-
-
 def unpack_data_token(token: str) -> dict | None:
     if not token or not isinstance(token, str):
         return None
@@ -609,18 +619,6 @@ def add_gsheet_item(title: str, url: str) -> bool:
     return True
 
 
-def add_bulk_gsheets(raw_lines: str) -> int:
-    added_count = 0
-    for line in (raw_lines or "").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        title_part, url_part = [x.strip() for x in line.split("|", 1)] if "|" in line else ("", line)
-        if add_gsheet_item(title_part, url_part):
-            added_count += 1
-    return added_count
-
-
 def delete_gsheet_item(item_id: str) -> None:
     reg = load_registry_raw()
     reg["sheets"] = [s for s in reg["sheets"] if s["id"] != item_id]
@@ -646,22 +644,6 @@ def save_scanned_website(title: str, url: str) -> tuple[bool, str]:
     return True, f"ස්කෑන් කර ගබඩා කරන ලදී ({len(content)} අකුරු)."
 
 
-def add_bulk_websites(raw_lines: str) -> tuple[int, list[str]]:
-    success_count = 0
-    errors = []
-    for line in (raw_lines or "").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        t_part, u_part = [x.strip() for x in line.split("|", 1)] if "|" in line else ("", line)
-        ok, msg = save_scanned_website(t_part, u_part)
-        if ok:
-            success_count += 1
-        else:
-            errors.append(f"{u_part}: {msg}")
-    return success_count, errors
-
-
 def rescan_all_websites() -> tuple[int, int]:
     reg = load_registry_raw()
     ok_cnt, fail_cnt = 0, 0
@@ -681,7 +663,7 @@ def delete_website_item(item_id: str) -> None:
 
 
 # ==========================================
-# Deep PDF, Image & Video Readers
+# Deep PDF, Image & Video Readers (Disk Cached)
 # ==========================================
 def describe_image_disk_cached(img_bytes: bytes, mime_type: str, api_key: str) -> str:
     if not img_bytes or not api_key:
@@ -920,7 +902,7 @@ def load_gsheet_df(url: str, title: str) -> tuple[pd.DataFrame, str]:
         tab_targets = discovered[:8] if discovered else [("Sheet1", "0")]
 
     loaded_frames: list[pd.DataFrame] = []
-    with ThreadPoolExecutor(max_workers=min(6, max(1, len(tab_targets)))) as pool:
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(tab_targets)))) as pool:
         f_map = {pool.submit(_fetch_single_gsheet_tab, sheet_id, t_name, gid_v): t_name for t_name, gid_v in tab_targets}
         for fut in as_completed(f_map):
             t_name = f_map[fut]
@@ -1210,13 +1192,12 @@ with st.sidebar:
 
 
 # ==========================================
-# Fast Safe Knowledge Assembly
+# Fast Safe Knowledge Assembly (Non-Blocking)
 # ==========================================
 @st.cache_data(ttl=1800, show_spinner=False)
 def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
     reg = json.loads(reg_json)
     docs_chunks, prog_chunks, img_chunks, vid_chunks, web_chunks = [], [], [], [], []
-    pdf_statuses, img_statuses, vid_statuses, sheet_statuses = [], [], [], []
     text_sources: list[tuple[str, str]] = []
     img_descriptions: dict[str, str] = {}
     pdf_texts: dict[str, str] = {}
@@ -1245,14 +1226,14 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
         if not os.path.exists(p["path"]):
             return None
         with open(p["path"], "rb") as f:
-            txt, p_stat = read_pdf_bytes_fast(f.read(), api_key)
-        return ("pdf", p, txt, p_stat)
+            txt, _ = read_pdf_bytes_fast(f.read(), api_key)
+        return ("pdf", p, txt)
 
     def _job_sheet(s: dict):
-        sdf, st_msg = load_gsheet_df(s["url"], s["title"])
-        return ("sheet", s, sdf, st_msg)
+        sdf, _ = load_gsheet_df(s["url"], s["title"])
+        return ("sheet", s, sdf)
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         futures = []
         for im in reg.get("images", []):
             futures.append(pool.submit(_job_image, im))
@@ -1265,7 +1246,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
 
         for fut in as_completed(futures):
             try:
-                res = fut.result()
+                res = fut.result(timeout=12)
             except Exception:
                 res = None
             if not res:
@@ -1274,28 +1255,24 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
             if kind == "img":
                 _, im, desc = res
                 img_descriptions[im["id"]] = desc
-                img_statuses.append((im["orig_name"], "OK" if desc else "Saved"))
                 block = f"=== Image: {im['orig_name']} ===\n{desc}"
                 img_chunks.append(block)
                 text_sources.append((f"Image: {im['orig_name']}", block))
             elif kind == "vid_file":
                 _, vd, desc = res
                 vid_descriptions[vd["id"]] = desc
-                vid_statuses.append((vd["orig_name"], "OK" if desc else "Saved"))
                 block = f"=== Video: {vd['orig_name']} ===\n{desc}"
                 vid_chunks.append(block)
                 text_sources.append((f"Video: {vd['orig_name']}", block))
             elif kind == "vid_link":
                 _, vd, url_val = res
                 vid_descriptions[vd["id"]] = url_val
-                vid_statuses.append((vd["orig_name"], url_val))
                 block = f"=== Video Link: {vd['orig_name']} ===\n{url_val}"
                 vid_chunks.append(block)
                 text_sources.append((f"Video Link: {vd['orig_name']}", block))
             elif kind == "pdf":
-                _, p, txt, p_stat = res
+                _, p, txt = res
                 pdf_texts[p["id"]] = txt
-                pdf_statuses.append((p["orig_name"], p_stat))
                 if txt:
                     block = f"=== PDF: {p['orig_name']} ===\n{txt[:25000]}"
                     text_sources.append((f"PDF: {p['orig_name']}", txt))
@@ -1304,8 +1281,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
                     else:
                         docs_chunks.append(block)
             elif kind == "sheet":
-                _, s_item, sdf, st_msg = res
-                sheet_statuses.append((s_item["title"], s_item["url"], st_msg))
+                _, _, sdf = res
                 if not sdf.empty:
                     table_frames.append(sdf)
 
@@ -1331,10 +1307,6 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
     notes_section = f"\n[සටහන්]: {notes_txt.strip()}" if notes_txt.strip() else ""
 
     return {
-        "pdf_statuses": pdf_statuses,
-        "img_statuses": img_statuses,
-        "vid_statuses": vid_statuses,
-        "sheet_statuses": sheet_statuses,
         "total_rows": len(df_combined),
         "sample_table_csv": sample_table_csv,
         "docs_text": ("\n\n".join(docs_chunks)[:20000]) + notes_section,
@@ -1351,6 +1323,26 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
 
 
 reg_active = load_registry_raw()
+
+# ==========================================
+# Gemini-Like Mobile App Header (Renders Immediately in Chrome)
+# ==========================================
+st.markdown(
+    """
+<div class="gemini-appbar">
+    <div class="gemini-brand">
+        <div class="gemini-spark">✦</div>
+        <div>
+            <div class="gemini-name">පිරිවෙන් AI</div>
+        </div>
+    </div>
+    <div class="gemini-badge">Gemini Assistant</div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+# Load knowledge safely AFTER header renders so Chrome never shows blank screen
 kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_box)
 df_combined_tables: pd.DataFrame = kb["df_combined"]
 all_text_sources: list[tuple[str, str]] = kb["text_sources"]
@@ -1394,7 +1386,7 @@ if "pending_report" not in st.session_state:
     st.session_state.pending_report = None
 
 
-def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav"):
+def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav", attached_files=None):
     if not api_key:
         st.warning("ඉහළ වම් කෙළවරේ (`>`) Menu එක ඔබා Gemini API Key එක දෙන්න.")
         return
@@ -1426,13 +1418,22 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
         contents.append(types.Content(role="model", parts=[types.Part.from_text(text=msg["a"])]))
 
     current_parts = []
+    attached_names = []
+    if attached_files:
+        for af in attached_files:
+            raw_af = af.getvalue()
+            mime_af = af.type or "application/octet-stream"
+            attached_names.append(af.name)
+            if mime_af.startswith(("image/", "application/pdf", "audio/", "video/")):
+                current_parts.append(types.Part.from_bytes(data=raw_af, mime_type=mime_af))
+
     if audio_bytes:
         current_parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=audio_mime))
 
     prompt_text = (
         user_text.strip()
         if user_text and user_text.strip()
-        else "ගබඩා කර ඇති දත්ත ඇසුරෙන් මෙම කටහඬ ප්‍රශ්නයට පිළිතුරු දෙන්න."
+        else ("මෙම ගොනු විශ්ලේෂණය කර සිංහලෙන් විස්තර කරන්න." if attached_names else "ගබඩා කර ඇති දත්ත ඇසුරෙන් මෙම කටහඬ ප්‍රශ්නයට පිළිතුරු දෙන්න.")
     )
     current_parts.append(types.Part.from_text(text=prompt_text))
     contents.append(types.Content(role="user", parts=current_parts))
@@ -1440,8 +1441,10 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     targeted_hits = deep_keyword_search(user_text, df_combined_tables, all_text_sources)
     sys_prompt = build_system_instruction(targeted_hits)
 
+    display_q = user_text.strip() if user_text and user_text.strip() else ("📎 " + ", ".join(attached_names) if attached_names else "🎙️ [කටහඬ ප්‍රශ්නය]")
+
     with st.chat_message("user", avatar="👤"):
-        st.write(user_text.strip() if user_text and user_text.strip() else "🎙️ [කටහඬ ප්‍රශ්නය]")
+        st.write(display_q)
 
     with st.chat_message("assistant", avatar="✦"):
         placeholder = st.empty()
@@ -1481,7 +1484,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     mp3_bytes = text_to_sinhala_audio_cached(reply, voice_id, voice_rate, voice_pitch) if auto_speak else b""
     st.session_state.messages.append(
         {
-            "q": user_text.strip() if user_text and user_text.strip() else "🎙️ [කටහඬ ප්‍රශ්නය]",
+            "q": display_q,
             "a": reply,
             "mp3": mp3_bytes,
             "images": matched["images"],
@@ -1493,35 +1496,20 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# Gemini-Like Mobile App Interface
+# Compact Status Strip & Gemini Home Screen
 # ==========================================
-st.markdown(
-    """
-<div class="gemini-header">
-    <div class="gemini-brand">
-        <div class="gemini-spark">✦</div>
-        <div>
-            <div class="gemini-name">පිරිවෙන් AI</div>
-            <div class="gemini-tag">Mobile Smart Assistant</div>
-        </div>
-    </div>
-</div>
-""",
-    unsafe_allow_html=True,
-)
-
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Sheets", f"{len(reg_active['sheets'])}")
-m2.metric("පේළි", f"{kb['total_rows']}")
-m3.metric("PDF / Photos", f"{len(reg_active['pdfs']) + len(reg_active['images'])}")
-m4.metric("Videos", f"{len(reg_active['videos'])}")
+m1.metric("📊 Sheets", f"{len(reg_active['sheets'])}")
+m2.metric("📋 පේළි", f"{kb['total_rows']}")
+m3.metric("📄 PDF/Img", f"{len(reg_active['pdfs']) + len(reg_active['images'])}")
+m4.metric("🎬 Videos", f"{len(reg_active['videos'])}")
 
 if not st.session_state.messages:
     st.markdown(
         """
 <div class="gemini-hero">
     <div class="gemini-hello">ආයුබෝවන්, මම සූදානම්</div>
-    <div class="gemini-sub">පහත අයිකන් ඔබන්න නැතිනම් පහළින් ප්‍රශ්නයක් අසන්න</div>
+    <div class="gemini-sub">පහත අයිකනයක් තෝරන්න නැතිනම් පහළ තීරුවෙන් අසන්න</div>
 </div>
 """,
         unsafe_allow_html=True,
@@ -1529,17 +1517,17 @@ if not st.session_state.messages:
 
     a1, a2 = st.columns(2)
     with a1:
-        if st.button("📊 වගු වාර්තාව", use_container_width=True):
+        if st.button("📊 වගු සාරාංශය", use_container_width=True):
             handle_turn("සියලුම Google Sheets සහ වගු වල සාරාංශ වාර්තාවක් දෙන්න.")
             st.rerun()
-        if st.button("🎬 වීඩියෝ බලන්න", use_container_width=True):
-            handle_turn("ගබඩා කර ඇති වීඩියෝ වල ඇති තොරතුරු මොනවාද?")
+        if st.button("🖼️ ඡායාරූප / වීඩියෝ", use_container_width=True):
+            handle_turn("ගබඩා කර ඇති ඡායාරූප සහ වීඩියෝ වල ඇති තොරතුරු මොනවාද?")
             st.rerun()
     with a2:
-        if st.button("📄 PDF ලේඛන", use_container_width=True):
+        if st.button("📄 PDF ලේඛන බලන්න", use_container_width=True):
             handle_turn("ගබඩා කර ඇති PDF ලේඛනවල ඇති කරුණු පරීක්ෂා කර සාරාංශයක් දෙන්න.")
             st.rerun()
-        if st.button("📝 සටහන් & Web", use_container_width=True):
+        if st.button("📝 සටහන් & නිවේදන", use_container_width=True):
             handle_turn("කාර්යාල සටහන් සහ වෙබ් අඩවි වල වැදගත් කරුණු මොනවාද?")
             st.rerun()
 
@@ -1599,9 +1587,13 @@ if st.session_state.messages:
         st.session_state.pending_report = None
         st.rerun()
 
-# Gemini-style Bottom Input Bar (Text + Mic)
+# ==========================================
+# Gemini-Style Bottom Pill Bar (Text + ➕ File + 🎙️ Mic)
+# ==========================================
 chat_submission = st.chat_input(
     "✦ පිරිවෙන් AI වෙතින් අසන්න...",
+    accept_file="multiple",
+    file_type=["png", "jpg", "jpeg", "webp", "pdf"],
     accept_audio=True,
     key="office_chat_input",
 )
@@ -1610,13 +1602,15 @@ if chat_submission:
     sub_text = ""
     sub_audio = None
     sub_mime = "audio/wav"
+    sub_files = None
     if isinstance(chat_submission, str):
         sub_text = chat_submission
     else:
         sub_text = getattr(chat_submission, "text", "") or ""
+        sub_files = getattr(chat_submission, "files", None)
         audio_obj = getattr(chat_submission, "audio", None)
         if audio_obj is not None:
             sub_audio = audio_obj.getvalue()
             sub_mime = getattr(audio_obj, "type", None) or "audio/wav"
-    handle_turn(user_text=sub_text, audio_bytes=sub_audio, audio_mime=sub_mime)
+    handle_turn(user_text=sub_text, audio_bytes=sub_audio, audio_mime=sub_mime, attached_files=sub_files)
     st.rerun()
