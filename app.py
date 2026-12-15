@@ -45,7 +45,7 @@ st.set_page_config(
 )
 
 # ==========================================
-# Clean Desktop & General Layout CSS
+# Clean Layout CSS (Chat Input Always Visible)
 # ==========================================
 st.markdown(
 """
@@ -57,7 +57,7 @@ html, body, [class*="css"] {
 .block-container {
     max-width: 1180px !important;
     padding-top: 1.2rem !important;
-    padding-bottom: 3rem !important;
+    padding-bottom: 6.5rem !important;
 }
 
 #MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
@@ -77,6 +77,12 @@ button[kind="header"] {
     display: flex !important;
     opacity: 1 !important;
     z-index: 999999 !important;
+}
+
+div[data-testid="stChatInput"] {
+    visibility: visible !important;
+    opacity: 1 !important;
+    z-index: 99999 !important;
 }
 
 .app-header-box {
@@ -1355,7 +1361,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-with st.expander("⚙️ API Key & දත්ත එකතු කරන්න", expanded=not bool(sidebar_key)):
+with st.expander("⚙️ API Key & දත්ත එකතු කරන්න", expanded=False):
     main_key = render_data_controls("main")
 
 api_key = sidebar_key or main_key or _get_secret("GEMINI_API_KEY", "") or st.session_state.get("runtime_api_key", "")
@@ -1509,141 +1515,121 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# Main Tabs: Chat, Student Performance, Tables
+# Quick Analysis Buttons (Always Accessible)
 # ==========================================
-tab_chat, tab_perf, tab_tables = st.tabs([
-    "💬 සවිස්තර සංවාදය & විශ්ලේෂණය",
+q_cols = st.columns(4)
+with q_cols[0]:
+    if st.button("📊 සවිස්තර වගු විශ්ලේෂණය", use_container_width=True):
+        handle_turn("සියලුම Google Sheets සහ වගු වල ඇති දත්ත සවිස්තරාත්මකව විශ්ලේෂණය කර වාර්තාවක් දෙන්න.")
+        st.rerun()
+with q_cols[1]:
+    if st.button("🎓 ශිෂ්‍ය සාධන වාර්තාව", use_container_width=True):
+        handle_turn("ශිෂ්‍ය සාධනය, ලකුණු, සාමාන්‍ය, ඉහළම සහ අඩුම සාධන මට්ටම් සවිස්තරාත්මකව විශ්ලේෂණය කරන්න.")
+        st.rerun()
+with q_cols[2]:
+    if st.button("📄 PDF ලේඛන සවිස්තරව", use_container_width=True):
+        handle_turn("ගබඩා කර ඇති සියලුම PDF ලේඛනවල ඇති කරුණු, දිනයන්, නම් සහ විස්තර සවිස්තරාත්මකව ලියන්න.")
+        st.rerun()
+with q_cols[3]:
+    if st.button("🖼️ වීඩියෝ & සටහන් විස්තර", use_container_width=True):
+        handle_turn("ඡායාරූප, වීඩියෝ, කාර්යාල සටහන් සහ වෙබ් අඩවි වල ඇති සියලුම විස්තර පැහැදිලිව දෙන්න.")
+        st.rerun()
+
+
+# ==========================================
+# Chat History (Always Visible)
+# ==========================================
+for idx, item in enumerate(st.session_state.messages):
+    with st.chat_message("user", avatar="👤"):
+        st.write(item["q"])
+    with st.chat_message("assistant", avatar="🤖"):
+        st.markdown(item["a"])
+
+        if item.get("generated_pdf") and item["generated_pdf"].get("bytes"):
+            gpdf = item["generated_pdf"]
+            st.download_button(
+                "📥 PDF වාර්තාව බාගත කරන්න",
+                data=gpdf["bytes"],
+                file_name=gpdf["filename"],
+                mime="application/pdf",
+                key=f"dl_gen_pdf_{idx}",
+            )
+
+        if item.get("images"):
+            valid_imgs = []
+            for im_obj in item["images"]:
+                p = im_obj.get("path", "")
+                if p and os.path.isfile(p):
+                    try:
+                        with open(p, "rb") as f_img:
+                            b_img = f_img.read()
+                        if b_img:
+                            valid_imgs.append((im_obj.get("orig_name", "Image"), b_img))
+                    except Exception:
+                        pass
+            if valid_imgs:
+                st.caption("🖼️ අදාළ ඡායාරූප:")
+                img_cols = st.columns(min(3, len(valid_imgs)))
+                for i_col, (im_name, im_bytes) in zip(img_cols, valid_imgs):
+                    with i_col:
+                        st.image(im_bytes, caption=im_name, use_container_width=True)
+
+        if item.get("videos"):
+            for vd_obj in item["videos"]:
+                st.write(f"**🎬 {vd_obj.get('orig_name', 'Video')}**")
+                p = vd_obj.get("path", "")
+                if vd_obj.get("type") == "file" and p and os.path.isfile(p):
+                    try:
+                        with open(p, "rb") as f_vid:
+                            b_vid = f_vid.read()
+                        if b_vid:
+                            st.video(b_vid)
+                    except Exception:
+                        pass
+                elif vd_obj.get("url"):
+                    try:
+                        st.video(vd_obj["url"])
+                    except Exception:
+                        pass
+
+        if item.get("pdfs"):
+            for pf_obj in item["pdfs"]:
+                p = pf_obj.get("path", "")
+                if p and os.path.isfile(p):
+                    try:
+                        with open(p, "rb") as pf_f:
+                            pdf_bytes_dl = pf_f.read()
+                        if pdf_bytes_dl:
+                            st.download_button(
+                                f"📥 {pf_obj.get('orig_name', 'Document.pdf')}",
+                                data=pdf_bytes_dl,
+                                file_name=pf_obj.get("orig_name", "Document.pdf"),
+                                mime="application/pdf",
+                                key=f"dl_pdf_{idx}_{pf_obj.get('id', idx)}",
+                            )
+                    except Exception:
+                        pass
+
+        if item.get("mp3") and len(item["mp3"]) > 0:
+            try:
+                st.audio(item["mp3"], format="audio/mp3", autoplay=False)
+            except Exception:
+                pass
+
+if st.session_state.messages:
+    if st.button("🧹 නව සංවාදයක් (New Chat)", key="btn_new_chat"):
+        st.session_state.messages = []
+        st.session_state.pending_report = None
+        st.rerun()
+
+
+# ==========================================
+# Secondary Tabs: Student Performance & Raw Tables
+# ==========================================
+tab_perf, tab_tables = st.tabs([
     "🎓 ශිෂ්‍ය සාධනය & ප්‍රස්තාර",
     "📊 සියලු වගු දත්ත",
 ])
-
-with tab_chat:
-    q_cols = st.columns(4)
-    with q_cols[0]:
-        if st.button("📊 සවිස්තර වගු විශ්ලේෂණය", use_container_width=True):
-            handle_turn("සියලුම Google Sheets සහ වගු වල ඇති දත්ත සවිස්තරාත්මකව විශ්ලේෂණය කර වාර්තාවක් දෙන්න.")
-            st.rerun()
-    with q_cols[1]:
-        if st.button("🎓 ශිෂ්‍ය සාධන වාර්තාව", use_container_width=True):
-            handle_turn("ශිෂ්‍ය සාධනය, ලකුණු, සාමාන්‍ය, ඉහළම සහ අඩුම සාධන මට්ටම් සවිස්තරාත්මකව විශ්ලේෂණය කරන්න.")
-            st.rerun()
-    with q_cols[2]:
-        if st.button("📄 PDF ලේඛන සවිස්තරව", use_container_width=True):
-            handle_turn("ගබඩා කර ඇති සියලුම PDF ලේඛනවල ඇති කරුණු, දිනයන්, නම් සහ විස්තර සවිස්තරාත්මකව ලියන්න.")
-            st.rerun()
-    with q_cols[3]:
-        if st.button("🖼️ වීඩියෝ & සටහන් විස්තර", use_container_width=True):
-            handle_turn("ඡායාරූප, වීඩියෝ, කාර්යාල සටහන් සහ වෙබ් අඩවි වල ඇති සියලුම විස්තර පැහැදිලිව දෙන්න.")
-            st.rerun()
-
-    for idx, item in enumerate(st.session_state.messages):
-        with st.chat_message("user", avatar="👤"):
-            st.write(item["q"])
-        with st.chat_message("assistant", avatar="🤖"):
-            st.markdown(item["a"])
-
-            if item.get("generated_pdf") and item["generated_pdf"].get("bytes"):
-                gpdf = item["generated_pdf"]
-                st.download_button(
-                    "📥 PDF වාර්තාව බාගත කරන්න",
-                    data=gpdf["bytes"],
-                    file_name=gpdf["filename"],
-                    mime="application/pdf",
-                    key=f"dl_gen_pdf_{idx}",
-                )
-
-            if item.get("images"):
-                valid_imgs = []
-                for im_obj in item["images"]:
-                    p = im_obj.get("path", "")
-                    if p and os.path.isfile(p):
-                        try:
-                            with open(p, "rb") as f_img:
-                                b_img = f_img.read()
-                            if b_img:
-                                valid_imgs.append((im_obj.get("orig_name", "Image"), b_img))
-                        except Exception:
-                            pass
-                if valid_imgs:
-                    st.caption("🖼️ අදාළ ඡායාරූප:")
-                    img_cols = st.columns(min(3, len(valid_imgs)))
-                    for i_col, (im_name, im_bytes) in zip(img_cols, valid_imgs):
-                        with i_col:
-                            st.image(im_bytes, caption=im_name, use_container_width=True)
-
-            if item.get("videos"):
-                for vd_obj in item["videos"]:
-                    st.write(f"**🎬 {vd_obj.get('orig_name', 'Video')}**")
-                    p = vd_obj.get("path", "")
-                    if vd_obj.get("type") == "file" and p and os.path.isfile(p):
-                        try:
-                            with open(p, "rb") as f_vid:
-                                b_vid = f_vid.read()
-                            if b_vid:
-                                st.video(b_vid)
-                        except Exception:
-                            pass
-                    elif vd_obj.get("url"):
-                        try:
-                            st.video(vd_obj["url"])
-                        except Exception:
-                            pass
-
-            if item.get("pdfs"):
-                for pf_obj in item["pdfs"]:
-                    p = pf_obj.get("path", "")
-                    if p and os.path.isfile(p):
-                        try:
-                            with open(p, "rb") as pf_f:
-                                pdf_bytes_dl = pf_f.read()
-                            if pdf_bytes_dl:
-                                st.download_button(
-                                    f"📥 {pf_obj.get('orig_name', 'Document.pdf')}",
-                                    data=pdf_bytes_dl,
-                                    file_name=pf_obj.get("orig_name", "Document.pdf"),
-                                    mime="application/pdf",
-                                    key=f"dl_pdf_{idx}_{pf_obj.get('id', idx)}",
-                                )
-                        except Exception:
-                            pass
-
-            if item.get("mp3") and len(item["mp3"]) > 0:
-                try:
-                    st.audio(item["mp3"], format="audio/mp3", autoplay=False)
-                except Exception:
-                    pass
-
-    if st.session_state.messages:
-        if st.button("🧹 නව සංවාදයක් (New Chat)", key="btn_new_chat"):
-            st.session_state.messages = []
-            st.session_state.pending_report = None
-            st.rerun()
-
-    chat_submission = st.chat_input(
-        "සවිස්තරාත්මකව අසන්න, විශ්ලේෂණය ඉල්ලන්න හෝ ගොනු අමුණන්න...",
-        accept_file="multiple",
-        file_type=["png", "jpg", "jpeg", "webp", "pdf"],
-        accept_audio=True,
-        key="office_chat_input",
-    )
-
-    if chat_submission:
-        sub_text = ""
-        sub_audio = None
-        sub_mime = "audio/wav"
-        sub_files = None
-        if isinstance(chat_submission, str):
-            sub_text = chat_submission
-        else:
-            sub_text = getattr(chat_submission, "text", "") or ""
-            sub_files = getattr(chat_submission, "files", None)
-            audio_obj = getattr(chat_submission, "audio", None)
-            if audio_obj is not None:
-                sub_audio = audio_obj.getvalue()
-                sub_mime = getattr(audio_obj, "type", None) or "audio/wav"
-        handle_turn(user_text=sub_text, audio_bytes=sub_audio, audio_mime=sub_mime, attached_files=sub_files)
-        st.rerun()
-
 
 with tab_perf:
     st.subheader("🎓 ශිෂ්‍ය සාධනය සහ සංඛ්‍යාත්මක ප්‍රස්තාර")
@@ -1704,7 +1690,6 @@ with tab_perf:
                     )
                     st.rerun()
 
-
 with tab_tables:
     st.subheader("📊 සියලුම වගු සහ Google Sheets දත්ත")
     if df_combined_tables.empty:
@@ -1719,3 +1704,32 @@ with tab_tables:
         st.dataframe(view_df, use_container_width=True)
         csv_bytes = view_df.to_csv(index=False).encode("utf-8-sig")
         st.download_button("📥 CSV ලෙස බාගත කරන්න", data=csv_bytes, file_name="piriven_data.csv", mime="text/csv")
+
+
+# ==========================================
+# Chat Input Bar (Always Visible at Bottom)
+# ==========================================
+chat_submission = st.chat_input(
+    "මෙතැනින් ප්‍රශ්න අසන්න, විශ්ලේෂණය ඉල්ලන්න හෝ ගොනු අමුණන්න...",
+    accept_file="multiple",
+    file_type=["png", "jpg", "jpeg", "webp", "pdf"],
+    accept_audio=True,
+    key="office_chat_input",
+)
+
+if chat_submission:
+    sub_text = ""
+    sub_audio = None
+    sub_mime = "audio/wav"
+    sub_files = None
+    if isinstance(chat_submission, str):
+        sub_text = chat_submission
+    else:
+        sub_text = getattr(chat_submission, "text", "") or ""
+        sub_files = getattr(chat_submission, "files", None)
+        audio_obj = getattr(chat_submission, "audio", None)
+        if audio_obj is not None:
+            sub_audio = audio_obj.getvalue()
+            sub_mime = getattr(audio_obj, "type", None) or "audio/wav"
+    handle_turn(user_text=sub_text, audio_bytes=sub_audio, audio_mime=sub_mime, attached_files=sub_files)
+    st.rerun()
