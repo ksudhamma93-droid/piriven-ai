@@ -45,16 +45,10 @@ st.set_page_config(
 )
 
 # ==========================================
-# Gemini-Style Native Mobile App UI & PWA CSS
+# Clean Gemini-Style Mobile App CSS (No Indented Code Blocks)
 # ==========================================
 st.markdown(
-    """
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="පිරිවෙන් AI">
-<meta name="theme-color" content="#0b0f19">
+"""
 <style>
 :root {
     --sat: env(safe-area-inset-top, 0px);
@@ -62,7 +56,7 @@ st.markdown(
 }
 
 html, body, [class*="css"] {
-    font-family: 'Google Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     overscroll-behavior-y: contain;
@@ -76,17 +70,16 @@ html, body, [class*="css"] {
     padding-right: 0.85rem !important;
 }
 
-/* Hide Streamlit Chrome Branding for Native App Look */
 #MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
     display: none !important;
     visibility: hidden !important;
 }
+
 header[data-testid="stHeader"] {
     background: transparent !important;
     height: 2.6rem !important;
 }
 
-/* Gemini Top App Bar */
 .gemini-appbar {
     display: flex;
     align-items: center;
@@ -99,11 +92,13 @@ header[data-testid="stHeader"] {
     border: 1px solid rgba(130, 140, 160, 0.16);
     margin-bottom: 0.85rem;
 }
+
 .gemini-brand {
     display: flex;
     align-items: center;
     gap: 10px;
 }
+
 .gemini-spark {
     width: 34px;
     height: 34px;
@@ -117,11 +112,13 @@ header[data-testid="stHeader"] {
     font-weight: 700;
     box-shadow: 0 4px 12px rgba(155, 114, 203, 0.35);
 }
+
 .gemini-name {
     font-size: 1.02rem;
     font-weight: 700;
     line-height: 1.15;
 }
+
 .gemini-badge {
     font-size: 0.7rem;
     padding: 3px 9px;
@@ -131,10 +128,10 @@ header[data-testid="stHeader"] {
     font-weight: 600;
 }
 
-/* Gemini Greeting Hero */
 .gemini-hero {
     padding: 1.1rem 0.25rem 0.5rem 0.25rem;
 }
+
 .gemini-hello {
     font-size: 1.72rem;
     font-weight: 700;
@@ -144,28 +141,29 @@ header[data-testid="stHeader"] {
     -webkit-text-fill-color: transparent;
     margin-bottom: 0.25rem;
 }
+
 .gemini-sub {
     font-size: 0.92rem;
     opacity: 0.75;
     margin-bottom: 0.75rem;
 }
 
-/* Compact Mobile Metrics */
 div[data-testid="stMetric"] {
     background: rgba(130, 140, 160, 0.06);
     border: 1px solid rgba(130, 140, 160, 0.14);
     border-radius: 16px;
     padding: 6px 8px;
 }
+
 div[data-testid="stMetricLabel"] {
     font-size: 0.68rem !important;
 }
+
 div[data-testid="stMetricValue"] {
     font-size: 0.98rem !important;
     font-weight: 700 !important;
 }
 
-/* Gemini Prompt Suggestion Chips */
 div.stButton > button, div.stDownloadButton > button {
     border-radius: 20px !important;
     min-height: 46px !important;
@@ -177,12 +175,12 @@ div.stButton > button, div.stDownloadButton > button {
     transition: all 0.15s ease !important;
     text-align: left !important;
 }
+
 div.stButton > button:active {
     transform: scale(0.97) !important;
     background: rgba(155, 114, 203, 0.18) !important;
 }
 
-/* Chat Message Bubbles */
 div[data-testid="stChatMessage"] {
     border-radius: 22px !important;
     padding: 0.85rem 1rem !important;
@@ -190,15 +188,15 @@ div[data-testid="stChatMessage"] {
     border: 1px solid rgba(130, 140, 160, 0.14);
 }
 
-/* Gemini Floating Pill Input Bar */
 div[data-testid="stChatInput"] {
     border-radius: 30px !important;
     margin-bottom: calc(6px + var(--sab)) !important;
     border: 1.5px solid rgba(155, 114, 203, 0.45) !important;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22) !important;
 }
+
 div[data-testid="stChatInput"] textarea {
-    font-size: 16px !important; /* Prevents iOS/Android Chrome auto-zoom on tap */
+    font-size: 16px !important;
 }
 
 @media (max-width: 640px) {
@@ -1324,11 +1322,8 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
 
 reg_active = load_registry_raw()
 
-# ==========================================
-# Gemini-Like Mobile App Header (Renders Immediately in Chrome)
-# ==========================================
 st.markdown(
-    """
+"""
 <div class="gemini-appbar">
     <div class="gemini-brand">
         <div class="gemini-spark">✦</div>
@@ -1342,7 +1337,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Load knowledge safely AFTER header renders so Chrome never shows blank screen
 kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_box)
 df_combined_tables: pd.DataFrame = kb["df_combined"]
 all_text_sources: list[tuple[str, str]] = kb["text_sources"]
@@ -1495,9 +1489,6 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
     )
 
 
-# ==========================================
-# Compact Status Strip & Gemini Home Screen
-# ==========================================
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("📊 Sheets", f"{len(reg_active['sheets'])}")
 m2.metric("📋 පේළි", f"{kb['total_rows']}")
@@ -1506,7 +1497,7 @@ m4.metric("🎬 Videos", f"{len(reg_active['videos'])}")
 
 if not st.session_state.messages:
     st.markdown(
-        """
+"""
 <div class="gemini-hero">
     <div class="gemini-hello">ආයුබෝවන්, මම සූදානම්</div>
     <div class="gemini-sub">පහත අයිකනයක් තෝරන්න නැතිනම් පහළ තීරුවෙන් අසන්න</div>
@@ -1587,9 +1578,6 @@ if st.session_state.messages:
         st.session_state.pending_report = None
         st.rerun()
 
-# ==========================================
-# Gemini-Style Bottom Pill Bar (Text + ➕ File + 🎙️ Mic)
-# ==========================================
 chat_submission = st.chat_input(
     "✦ පිරිවෙන් AI වෙතින් අසන්න...",
     accept_file="multiple",
