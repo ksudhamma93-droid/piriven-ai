@@ -47,7 +47,7 @@ _CHAT_LOCK = threading.Lock()
 
 st.set_page_config(
     page_title="පිරිවෙන් AI",
-    page_icon="✦",
+    page_icon="🤖",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
@@ -60,259 +60,279 @@ _manifest = {
     "short_name": "පිරිවෙන් AI",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#070b16",
-    "theme_color": "#4285F4",
+    "background_color": "#0b1120",
+    "theme_color": "#38bdf8",
 }
 _manifest_b64 = base64.b64encode(json.dumps(_manifest).encode("utf-8")).decode("ascii")
 
 # ==========================================
-# Smart Mobile App CSS
+# Responsive Mobile-First Theme CSS
 # ==========================================
 st.markdown(
-"""
-<style>
-:root {
-    --sat: env(safe-area-inset-top, 0px);
-    --sab: env(safe-area-inset-bottom, 0px);
-    --bg-app: #070b16;
-    --bg-surface: rgba(15, 23, 42, 0.78);
-    --bg-bubble: rgba(30, 41, 59, 0.62);
-    --border-hair: rgba(148, 163, 184, 0.16);
-    --accent-grad: linear-gradient(135deg, #4285F4 0%, #9B72CB 52%, #EC4899 100%);
-}
+    """
+    <style>
+    :root {
+        --sat: env(safe-area-inset-top, 0px);
+        --sab: env(safe-area-inset-bottom, 0px);
+        --bg-main: #0b1120;
+        --bg-elev: #111a2e;
+        --bg-card: rgba(30, 41, 59, 0.72);
+        --bg-user: rgba(79, 70, 229, 0.24);
+        --border-subtle: rgba(148, 163, 184, 0.18);
+        --text-main: #f1f5f9;
+        --text-muted: #94a3b8;
+        --accent-1: #38bdf8;
+        --accent-2: #818cf8;
+        --accent-3: #f472b6;
+        --drawer-w: 320px;
+    }
 
-html, body, [data-testid="stAppViewContainer"] {
-    background:
-        radial-gradient(circle at 12% 0%, rgba(66, 133, 244, 0.18), transparent 42%),
-        radial-gradient(circle at 90% 8%, rgba(155, 114, 203, 0.16), transparent 40%),
-        var(--bg-app) !important;
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
-    -webkit-tap-highlight-color: transparent;
-    -webkit-text-size-adjust: 100%;
-    overscroll-behavior-y: contain;
-}
+    @media (max-width: 640px) {
+        :root { --drawer-w: min(88vw, 330px); }
+    }
+    @media (min-width: 641px) and (max-width: 1024px) {
+        :root { --drawer-w: 360px; }
+    }
 
-.block-container {
-    max-width: 640px !important;
-    padding-top: calc(4.4rem + var(--sat)) !important;
-    padding-bottom: calc(7.6rem + var(--sab)) !important;
-    padding-left: 0.85rem !important;
-    padding-right: 0.85rem !important;
-}
+    html, body, [data-testid="stAppViewContainer"] {
+        background:
+            radial-gradient(circle at 15% 0%, rgba(56, 189, 248, 0.14), transparent 45%),
+            radial-gradient(circle at 88% 12%, rgba(244, 114, 182, 0.12), transparent 42%),
+            var(--bg-main) !important;
+        color: var(--text-main) !important;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-text-size-adjust: 100%;
+        overscroll-behavior-y: contain;
+    }
 
-#MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
-    display: none !important;
-}
+    .block-container {
+        max-width: 720px !important;
+        padding-top: calc(4.5rem + var(--sat)) !important;
+        padding-bottom: calc(7.6rem + var(--sab)) !important;
+        padding-left: clamp(0.75rem, 3vw, 1.25rem) !important;
+        padding-right: clamp(0.75rem, 3vw, 1.25rem) !important;
+    }
 
-header[data-testid="stHeader"] {
-    background: transparent !important;
-    height: 0 !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-}
+    #MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
+        display: none !important;
+    }
 
-[data-testid="collapsedControl"],
-[data-testid="stSidebarCollapsedControl"] {
-    opacity: 0.01 !important;
-    position: fixed !important;
-    top: calc(0.6rem + var(--sat)) !important;
-    left: 0.75rem !important;
-    width: 46px !important;
-    height: 46px !important;
-    z-index: 999997 !important;
-}
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+    }
 
-/* Native-like Fixed App Bar */
-.smart-topbar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    padding-top: calc(0.55rem + var(--sat));
-    padding-bottom: 0.55rem;
-    padding-left: 0.85rem;
-    padding-right: 0.85rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    background: rgba(7, 11, 22, 0.85);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border-bottom: 1px solid var(--border-hair);
-    z-index: 999990;
-}
+    [data-testid="collapsedControl"],
+    [data-testid="stSidebarCollapsedControl"] {
+        opacity: 0.01 !important;
+        position: fixed !important;
+        top: calc(0.6rem + var(--sat)) !important;
+        left: 0.75rem !important;
+        width: 46px !important;
+        height: 46px !important;
+        z-index: 999997 !important;
+    }
 
-.smart-topbar-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
+    /* Fixed Top App Bar */
+    .piriven-topbar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        padding: calc(0.55rem + var(--sat)) 0.9rem 0.55rem 0.9rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: rgba(11, 17, 32, 0.86);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-bottom: 1px solid var(--border-subtle);
+        z-index: 999990;
+    }
 
-.smart-menu-btn {
-    width: 42px;
-    height: 42px;
-    border-radius: 14px;
-    border: 1px solid rgba(155, 114, 203, 0.45);
-    background: rgba(66, 133, 244, 0.16);
-    color: #f8fafc;
-    font-size: 1.2rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: transform 0.12s ease;
-}
+    .piriven-topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
 
-.smart-menu-btn:active {
-    transform: scale(0.94);
-}
+    .piriven-menu-btn {
+        width: 42px;
+        height: 42px;
+        border-radius: 13px;
+        border: 1px solid rgba(129, 140, 248, 0.45);
+        background: rgba(56, 189, 248, 0.14);
+        color: var(--text-main);
+        font-size: 1.2rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: transform 0.12s ease;
+    }
 
-.smart-brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
+    .piriven-menu-btn:active {
+        transform: scale(0.94);
+    }
 
-.smart-logo {
-    width: 30px;
-    height: 30px;
-    border-radius: 10px;
-    background: var(--accent-grad);
-    color: #fff;
-    font-weight: 800;
-    font-size: 0.98rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 6px 18px rgba(155, 114, 203, 0.35);
-}
+    .piriven-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
 
-.smart-title {
-    font-size: 1rem;
-    font-weight: 700;
-    color: #f8fafc;
-    letter-spacing: 0.2px;
-}
+    .piriven-brand-badge {
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, var(--accent-1), var(--accent-2), var(--accent-3));
+        color: #fff;
+        font-weight: 800;
+        font-size: 0.95rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 6px 16px rgba(129, 140, 248, 0.35);
+    }
 
-.smart-status {
-    font-size: 0.7rem;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: rgba(34, 197, 94, 0.15);
-    color: #86efac;
-    border: 1px solid rgba(34, 197, 94, 0.28);
-}
+    .piriven-title {
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--text-main);
+    }
 
-.smart-status.off {
-    background: rgba(251, 191, 36, 0.15);
-    color: #fde047;
-    border-color: rgba(251, 191, 36, 0.3);
-}
+    .piriven-status {
+        font-size: 0.7rem;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(34, 197, 94, 0.15);
+        color: #86efac;
+        border: 1px solid rgba(34, 197, 94, 0.28);
+    }
 
-.smart-status.offline {
-    background: rgba(248, 113, 113, 0.18);
-    color: #fca5a5;
-    border-color: rgba(248, 113, 113, 0.35);
-}
+    .piriven-status.off {
+        background: rgba(251, 191, 36, 0.15);
+        color: #fde047;
+        border-color: rgba(251, 191, 36, 0.3);
+    }
 
-.offline-banner {
-    padding: 0.65rem 0.85rem;
-    border-radius: 16px;
-    margin-bottom: 0.75rem;
-    background: rgba(248, 113, 113, 0.14);
-    border: 1px solid rgba(248, 113, 113, 0.35);
-    color: #fecaca;
-    font-size: 0.84rem;
-    line-height: 1.4;
-}
+    .piriven-status.offline {
+        background: rgba(248, 113, 113, 0.18);
+        color: #fca5a5;
+        border-color: rgba(248, 113, 113, 0.35);
+    }
 
-/* Backdrop when sidebar is open on mobile */
-.smart-backdrop {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(2, 6, 23, 0.62);
-    backdrop-filter: blur(3px);
-    z-index: 999994;
-}
+    .offline-banner {
+        padding: 0.65rem 0.85rem;
+        border-radius: 16px;
+        margin-bottom: 0.75rem;
+        background: rgba(248, 113, 113, 0.14);
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        color: #fecaca;
+        font-size: 0.84rem;
+        line-height: 1.4;
+    }
 
-body.piriven-drawer-open .smart-backdrop {
-    display: block;
-}
+    /* Responsive Sidebar / Drawer */
+    section[data-testid="stSidebar"] {
+        width: var(--drawer-w) !important;
+        min-width: var(--drawer-w) !important;
+        max-width: var(--drawer-w) !important;
+        background: var(--bg-elev) !important;
+        border-right: 1px solid var(--border-subtle) !important;
+        z-index: 999999 !important;
+        box-shadow: 16px 0 40px rgba(0, 0, 0, 0.52) !important;
+    }
 
-section[data-testid="stSidebar"] {
-    width: 86vw !important;
-    max-width: 350px !important;
-    background: #0d1426 !important;
-    border-right: 1px solid var(--border-hair) !important;
-    z-index: 999999 !important;
-    box-shadow: 16px 0 40px rgba(0, 0, 0, 0.55) !important;
-}
+    .piriven-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(2, 6, 23, 0.58);
+        backdrop-filter: blur(2px);
+        z-index: 999994;
+    }
+    @media (max-width: 1024px) {
+        body.piriven-drawer-open .piriven-backdrop {
+            display: block;
+        }
+    }
 
-/* Hero Greeting */
-.smart-hero {
-    padding: 2.6rem 0.5rem 1.2rem 0.5rem;
-    text-align: center;
-}
+    /* Greeting Hero */
+    .piriven-hero {
+        margin: 1.4rem 0 1rem 0;
+        padding: 1.6rem 1.1rem;
+        border-radius: 24px;
+        text-align: center;
+        background: linear-gradient(180deg, rgba(30, 41, 59, 0.65), rgba(15, 23, 42, 0.45));
+        border: 1px solid var(--border-subtle);
+    }
 
-.smart-hero-title {
-    font-size: 1.85rem;
-    font-weight: 800;
-    line-height: 1.22;
-    background: linear-gradient(90deg, #60a5fa 0%, #c084fc 52%, #f472b6 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    margin-bottom: 0.4rem;
-}
+    .piriven-hero-title {
+        font-size: clamp(1.45rem, 5vw, 1.9rem);
+        font-weight: 800;
+        background: linear-gradient(90deg, var(--accent-1), var(--accent-2), var(--accent-3));
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-bottom: 0.35rem;
+    }
 
-.smart-hero-sub {
-    font-size: 0.9rem;
-    color: rgba(226, 232, 240, 0.72);
-}
+    .piriven-hero-sub {
+        font-size: 0.9rem;
+        color: var(--text-muted);
+    }
 
-/* Chat Bubbles */
-div[data-testid="stChatMessage"] {
-    border-radius: 20px !important;
-    padding: 0.85rem 1rem !important;
-    margin-bottom: 0.72rem !important;
-    background: var(--bg-bubble) !important;
-    border: 1px solid var(--border-hair) !important;
-}
+    /* Chat Bubbles */
+    div[data-testid="stChatMessage"] {
+        border-radius: 20px !important;
+        padding: 0.85rem 1rem !important;
+        margin-bottom: 0.7rem !important;
+        background: var(--bg-card) !important;
+        border: 1px solid var(--border-subtle) !important;
+    }
 
-div.stButton > button, div.stDownloadButton > button {
-    border-radius: 16px !important;
-    min-height: 44px !important;
-    font-weight: 600 !important;
-    border: 1px solid var(--border-hair) !important;
-    background: rgba(30, 41, 59, 0.55) !important;
-    color: #f1f5f9 !important;
-}
+    div[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) {
+        background: var(--bg-user) !important;
+        border-color: rgba(129, 140, 248, 0.35) !important;
+    }
 
-div.stButton > button:active {
-    transform: scale(0.98) !important;
-}
+    div.stButton > button, div.stDownloadButton > button {
+        border-radius: 15px !important;
+        min-height: 44px !important;
+        font-weight: 600 !important;
+        background: rgba(30, 41, 59, 0.78) !important;
+        color: var(--text-main) !important;
+        border: 1px solid var(--border-subtle) !important;
+    }
 
-/* Bottom Dock */
-div[data-testid="stBottom"] > div {
-    background: rgba(7, 11, 22, 0.92) !important;
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border-top: 1px solid var(--border-hair) !important;
-    padding-top: 0.35rem !important;
-    padding-bottom: calc(0.35rem + var(--sab)) !important;
-}
+    div.stButton > button:active {
+        transform: scale(0.98) !important;
+    }
 
-div[data-testid="stChatInput"] {
-    border-radius: 26px !important;
-    border: 1.5px solid rgba(155, 114, 203, 0.52) !important;
-}
+    /* Bottom Dock */
+    div[data-testid="stBottom"] > div {
+        background: rgba(11, 17, 32, 0.92) !important;
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-top: 1px solid var(--border-subtle) !important;
+        padding-top: 0.35rem !important;
+        padding-bottom: calc(0.35rem + var(--sab)) !important;
+    }
 
-div[data-testid="stChatInput"] textarea {
-    font-size: 16px !important;
-}
-</style>
-""",
+    div[data-testid="stChatInput"] {
+        border-radius: 26px !important;
+        border: 1.5px solid rgba(129, 140, 248, 0.5) !important;
+    }
+
+    div[data-testid="stChatInput"] textarea {
+        font-size: 16px !important;
+    }
+    </style>
+    """,
     unsafe_allow_html=True,
 )
 
@@ -331,7 +351,7 @@ components.html(
             }}
             const metaTheme = doc.querySelector('meta[name="theme-color"]') || doc.createElement('meta');
             metaTheme.name = 'theme-color';
-            metaTheme.content = '#070b16';
+            metaTheme.content = '#0b1120';
             doc.head.appendChild(metaTheme);
 
             const findToggle = () =>
@@ -502,7 +522,10 @@ def load_chat_history() -> list[dict]:
                         with open(mp3_path, "rb") as af:
                             mp3_bytes = af.read()
                     except Exception:
+                        mp3_path = ""
                         mp3_bytes = b""
+                else:
+                    mp3_path = ""
                 cleaned.append(
                     {
                         "id": item.get("id", uuid.uuid4().hex[:8]),
@@ -530,6 +553,8 @@ def save_chat_history(messages: list[dict]) -> None:
             mp3_path = item.get("mp3_path", "")
             if isinstance(mp3_bytes, (bytes, bytearray)) and len(mp3_bytes) > 0:
                 mp3_path = _save_audio_asset(bytes(mp3_bytes))
+            elif mp3_path and not os.path.isfile(mp3_path):
+                mp3_path = ""
             serializable.append(
                 {
                     "id": item.get("id", uuid.uuid4().hex[:8]),
@@ -1930,7 +1955,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# Fixed Smart Mobile Bar + Backdrop
+# Fixed Top App Bar + Backdrop
 # ==========================================
 has_key_flag = "1" if api_key else "0"
 if not is_online:
@@ -1945,16 +1970,16 @@ else:
 
 st.markdown(
     f"""
-    <div id="piriven-backdrop" class="smart-backdrop"></div>
-    <div class="smart-topbar">
-        <div class="smart-topbar-left">
-            <button id="piriven-menu-btn" class="smart-menu-btn" type="button" aria-label="Menu">☰</button>
-            <div class="smart-brand">
-                <div class="smart-logo">✦</div>
-                <div class="smart-title">පිරිවෙන් AI</div>
+    <div id="piriven-backdrop" class="piriven-backdrop"></div>
+    <div class="piriven-topbar">
+        <div class="piriven-topbar-left">
+            <button id="piriven-menu-btn" class="piriven-menu-btn" type="button" aria-label="Menu">☰</button>
+            <div class="piriven-brand">
+                <div class="piriven-brand-badge">🤖</div>
+                <div class="piriven-title">පිරිවෙන් AI</div>
             </div>
         </div>
-        <div id="piriven-net-badge" data-has-key="{has_key_flag}" class="smart-status {status_cls}">{status_txt}</div>
+        <div id="piriven-net-badge" data-has-key="{has_key_flag}" class="piriven-status {status_cls}">{status_txt}</div>
     </div>
     <div id="piriven-offline-banner" class="offline-banner" style="display: {'none' if is_online else 'block'};">
         Offline mode: සුරැකුණු සංවාද සහ <code>stored_data/</code> ගොනු පමණක් පෙන්වයි.
@@ -1964,14 +1989,14 @@ st.markdown(
 )
 
 # ==========================================
-# Main Screen: Chat Only + Minimal Chips
+# Main Screen: Greeting + Crash-Safe Chat
 # ==========================================
 if not st.session_state.messages:
     st.markdown(
         """
-        <div class="smart-hero">
-            <div class="smart-hero-title">ආයුබෝවන්</div>
-            <div class="smart-hero-sub">පහළ තීරුවෙන් අසන්න • ෆයිල් සහ සැකසුම් සඳහා ☰ ඔබන්න</div>
+        <div class="piriven-hero">
+            <div class="piriven-hero-title">ආයුබෝවන්</div>
+            <div class="piriven-hero-sub">පහළ තීරුවෙන් අසන්න • ෆයිල් සහ සැකසුම් සඳහා ☰ ඔබන්න</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1987,84 +2012,88 @@ if not st.session_state.messages:
             st.rerun()
 
 for idx, item in enumerate(st.session_state.messages):
-    with st.chat_message("user", avatar="👤"):
-        st.write(item["q"])
-    with st.chat_message("assistant", avatar="✦"):
-        st.write(item["a"])
+    try:
+        with st.chat_message("user", avatar="👤"):
+            st.write(item.get("q", ""))
+        with st.chat_message("assistant", avatar="🤖"):
+            st.write(item.get("a", ""))
 
-        if item.get("generated_pdf") and item["generated_pdf"].get("bytes"):
-            gpdf = item["generated_pdf"]
-            st.download_button(
-                "📥 PDF වාර්තාව බාගත කරන්න",
-                data=gpdf["bytes"],
-                file_name=gpdf["filename"],
-                mime="application/pdf",
-                key=f"dl_gen_pdf_{idx}",
-            )
+            if item.get("generated_pdf") and item["generated_pdf"].get("bytes"):
+                gpdf = item["generated_pdf"]
+                st.download_button(
+                    "📥 PDF වාර්තාව බාගත කරන්න",
+                    data=gpdf["bytes"],
+                    file_name=gpdf["filename"],
+                    mime="application/pdf",
+                    key=f"dl_gen_pdf_{idx}",
+                )
 
-        if item.get("images"):
-            valid_imgs = []
-            for im_obj in item["images"]:
-                p = im_obj.get("path", "")
-                if p and os.path.isfile(p):
-                    try:
-                        with open(p, "rb") as f_img:
-                            b_img = f_img.read()
-                        if b_img:
-                            valid_imgs.append((im_obj.get("orig_name", "Image"), b_img))
-                    except Exception:
-                        pass
-            if valid_imgs:
-                st.caption("🖼️ අදාළ ඡායාරූප:")
-                img_cols = st.columns(min(2, len(valid_imgs)))
-                for i_col, (im_name, im_bytes) in zip(img_cols, valid_imgs):
-                    with i_col:
-                        st.image(im_bytes, caption=im_name, use_container_width=True)
+            if item.get("images"):
+                valid_imgs = []
+                for im_obj in item["images"]:
+                    p = im_obj.get("path", "")
+                    if p and os.path.isfile(p):
+                        try:
+                            with open(p, "rb") as f_img:
+                                b_img = f_img.read()
+                            if b_img:
+                                valid_imgs.append((im_obj.get("orig_name", "Image"), b_img))
+                        except Exception:
+                            pass
+                if valid_imgs:
+                    st.caption("🖼️ අදාළ ඡායාරූප:")
+                    img_cols = st.columns(min(2, len(valid_imgs)))
+                    for i_col, (im_name, im_bytes) in zip(img_cols, valid_imgs):
+                        with i_col:
+                            st.image(im_bytes, caption=im_name, use_container_width=True)
 
-        if item.get("videos"):
-            for vd_obj in item["videos"]:
-                st.write(f"**{vd_obj.get('orig_name', 'Video')}**")
-                p = vd_obj.get("path", "")
-                if vd_obj.get("type") == "file" and p and os.path.isfile(p):
-                    try:
-                        with open(p, "rb") as f_vid:
-                            b_vid = f_vid.read()
-                        if b_vid:
-                            st.video(b_vid)
-                    except Exception:
-                        pass
-                elif vd_obj.get("url") and is_online:
-                    try:
-                        st.video(vd_obj["url"])
-                    except Exception:
-                        pass
+            if item.get("videos"):
+                for vd_obj in item["videos"]:
+                    st.write(f"**{vd_obj.get('orig_name', 'Video')}**")
+                    p = vd_obj.get("path", "")
+                    if vd_obj.get("type") == "file" and p and os.path.isfile(p):
+                        try:
+                            with open(p, "rb") as f_vid:
+                                b_vid = f_vid.read()
+                            if b_vid:
+                                st.video(b_vid)
+                        except Exception:
+                            pass
+                    elif vd_obj.get("url") and is_online:
+                        try:
+                            st.video(vd_obj["url"])
+                        except Exception:
+                            pass
 
-        if item.get("pdfs"):
-            for pf_obj in item["pdfs"]:
-                p = pf_obj.get("path", "")
-                if p and os.path.isfile(p):
-                    try:
-                        with open(p, "rb") as pf_f:
-                            pdf_bytes_dl = pf_f.read()
-                        if pdf_bytes_dl:
-                            st.download_button(
-                                f"📥 {pf_obj.get('orig_name', 'Document.pdf')}",
-                                data=pdf_bytes_dl,
-                                file_name=pf_obj.get("orig_name", "Document.pdf"),
-                                mime="application/pdf",
-                                key=f"dl_pdf_{idx}_{pf_obj.get('id', idx)}",
-                            )
-                    except Exception:
-                        pass
+            if item.get("pdfs"):
+                for pf_obj in item["pdfs"]:
+                    p = pf_obj.get("path", "")
+                    if p and os.path.isfile(p):
+                        try:
+                            with open(p, "rb") as pf_f:
+                                pdf_bytes_dl = pf_f.read()
+                            if pdf_bytes_dl:
+                                st.download_button(
+                                    f"📥 {pf_obj.get('orig_name', 'Document.pdf')}",
+                                    data=pdf_bytes_dl,
+                                    file_name=pf_obj.get("orig_name", "Document.pdf"),
+                                    mime="application/pdf",
+                                    key=f"dl_pdf_{idx}_{pf_obj.get('id', idx)}",
+                                )
+                        except Exception:
+                            pass
 
-        if item.get("mp3") and len(item["mp3"]) > 0:
-            try:
-                st.audio(item["mp3"], format="audio/mp3", autoplay=False)
-            except Exception:
-                pass
+            mp3_data = item.get("mp3")
+            if isinstance(mp3_data, (bytes, bytearray)) and len(mp3_data) > 0:
+                try:
+                    st.audio(bytes(mp3_data), format="audio/mp3", autoplay=False)
+                except Exception:
+                    pass
+    except Exception as err:
+        st.caption(f"⚠️ පණිවිඩය පෙන්වීමේ දෝෂයක්: {err}")
 
 if st.session_state.messages:
-    if st.button("✦ නව සංවාදයක්", key="btn_new_chat", use_container_width=True):
+    if st.button("🔄 නව සංවාදයක්", key="btn_new_chat", use_container_width=True):
         st.session_state.messages = []
         st.session_state.pending_report = None
         clear_chat_history()
