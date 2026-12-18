@@ -1,24 +1,22 @@
 # -*- coding: utf-8 -*-
-"""එක් පිරිවෙනක් සඳහා AI කාර්යාල කළමනාකරණ පද්ධතිය (Login රහිතව)."""
-import os
-import json
-import uuid
-from datetime import date, datetime, timedelta
-from typing import Any
+"""එක් පිරිවෙනක් සඳහා AI කාර්යාල කළමනාකරණ පද්ධතිය (Login රහිතව + Google Sheets/Excel/CSV Import)."""
 import io
+import json
+import os
+import uuid
+from datetime import date
 
 import pandas as pd
 import streamlit as st
-from supabase import create_client, Client
 from google import genai
 from google.genai import types
 from pypdf import PdfReader
+from supabase import Client, create_client
 
 APP_NAME = "AI පිරිවෙන් කාර්යාල කළමනාකරණ පද්ධතිය"
 MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "15"))
 
-# Login නොමැති නිසා සියලුම දත්ත එකම පිරිවෙනකට අදාළව සුරැකීමට ස්ථාවර ID එකක්
 DEFAULT_USER_ID = "pirivena-main-office"
 
 st.set_page_config(page_title=APP_NAME, page_icon="📚", layout="wide")
@@ -50,7 +48,7 @@ def uid():
   return DEFAULT_USER_ID
 
 
-def select_rows(table: str, limit: int = 200):
+def select_rows(table: str, limit: int = 500):
   return (
       db()
       .table(table)
@@ -70,7 +68,9 @@ def insert_row(table: str, payload: dict):
 
 
 def delete_row(table: str, row_id: str):
-  return db().table(table).delete().eq("id", row_id).eq("user_id", uid()).execute()
+  return (
+      db().table(table).delete().eq("id", row_id).eq("user_id", uid()).execute()
+  )
 
 
 def update_row(table: str, row_id: str, payload: dict):
@@ -88,6 +88,23 @@ def gemini_client():
   if not GEMINI_API_KEY:
     raise RuntimeError("GEMINI_API_KEY සැකසුම් තුළ සකස් කර නැත.")
   return genai.Client(api_key=GEMINI_API_KEY)
+
+
+def to_google_sheet_csv_url(url: str) -> str:
+  """Google Sheet link එකක් කෙලින්ම CSV download link එකකට හරවයි."""
+  url = url.strip()
+  if "output=csv" in url or "format=csv" in url:
+    return url
+  if "docs.google.com/spreadsheets/d/" in url:
+    if "/edit" in url:
+      base = url.split("/edit")[0]
+      gid = "0"
+      if "gid=" in url:
+        gid = url.split("gid=")[1].split("&")[0].split("#")[0]
+      return f"{base}/export?format=csv&gid={gid}"
+    if "/pubhtml" in url:
+      return url.replace("/pubhtml", "/pub?output=csv")
+  return url
 
 
 def ai_reply(
@@ -153,7 +170,6 @@ def ai_reply(
 
 
 def extract_proposals(message: str) -> dict:
-  """Extract candidate memories/events/tasks; nothing is saved until a human approves."""
   client = gemini_client()
   prompt = f"""පහත සිංහල පණිවිඩයෙන් පසුව මතක තබාගත යුතු කරුණු හඳුනාගන්න.
 රැස්වීමක්/සිදුවීමක් තිබේ නම් event එකක්; කළ යුතු කාර්යයක් තිබේ නම් task එකක්; දිගුකාලීන ප්‍රයෝජනවත් කරුණක් නම් memory එකක් ලෙස යෝජනා කරන්න.
@@ -182,8 +198,8 @@ def show_pending_proposals():
   ):
     return
   st.info(
-      "AI විසින් ඔබේ පණිවිඩයෙන් සුරැකිය හැකි තොරතුරු හඳුනාගෙන ඇත. සුරැකීමට පෙර පරීක්ෂා"
-      " කරන්න."
+      "AI විසින් ඔබේ පණිවිඩයෙන් සුරැකිය හැකි තොරතුරු හඳුනාගෙන ඇත. සුරැකීමට පෙර"
+      " පරීක්ෂා කරන්න."
   )
   for category, label in [
       ("memories", "මතක"),
@@ -243,6 +259,183 @@ def show_pending_proposals():
   st.session_state.pending_proposals = pending
 
 
+def render_bulk_import_tab():
+  st.subheader("📥 Google Sheets / Excel / CSV දත්ත ආයාත කිරීම")
+  st.caption(
+      "Google Sheet link එකක් හෝ පරිගණකයේ/දුරකථනයේ ඇති Excel (.xlsx) / CSV (.csv)"
+      " ගොනුවක් මඟින් ඕනෑම ලේඛනයකට එකවර දත්ත ඇතුළත් කරන්න."
+  )
+
+  table_options = {
+      "සිසුන් (students)": {
+          "table": "students",
+          "fields": {
+              "name": "සිසුවාගේ නම (අනිවාර්යයි)",
+              "grade": "ශ්‍රේණිය",
+              "student_no": "ලියාපදිංචි අංකය",
+              "contact": "භාරකරුගේ අංකය",
+          },
+      },
+      "ගුරුවරුන් (teachers)": {
+          "table": "teachers",
+          "fields": {
+              "name": "නම (අනිවාර්යයි)",
+              "role": "තනතුර / විෂය",
+              "phone": "දුරකථන අංකය",
+          },
+      },
+      "පුස්තකාල පොත් (library_books)": {
+          "table": "library_books",
+          "fields": {
+              "title": "පොතේ නම (අනිවාර්යයි)",
+              "author": "කර්තෘ",
+              "book_code": "ලියාපදිංචි අංකය",
+              "availability": "තත්ත්වය (ලබාගත හැක)",
+          },
+      },
+      "මුදල් සටහන් (finance_entries)": {
+          "table": "finance_entries",
+          "fields": {
+              "entry_type": "වර්ගය (ආදායම/වියදම)",
+              "amount": "මුදල",
+              "description": "විස්තරය",
+              "entry_date": "දිනය (YYYY-MM-DD)",
+          },
+      },
+      "සිදුවීම් / රැස්වීම් (events)": {
+          "table": "events",
+          "fields": {
+              "title": "සිදුවීම (අනිවාර්යයි)",
+              "event_date": "දිනය (YYYY-MM-DD)",
+              "event_time": "වේලාව",
+              "details": "විස්තර",
+          },
+      },
+      "කාර්යයන් (tasks)": {
+          "table": "tasks",
+          "fields": {
+              "title": "කාර්යය (අනිවාර්යයි)",
+              "due_date": "අවසන් දිනය (YYYY-MM-DD)",
+              "details": "විස්තර",
+              "status": "තත්ත්වය (නොකළ/සම්පූර්ණයි)",
+          },
+      },
+  }
+
+  target_label = st.selectbox(
+      "දත්ත දැමිය යුතු ලේඛනය තෝරන්න", list(table_options.keys())
+  )
+  target = table_options[target_label]
+  source_type = st.radio(
+      "දත්ත ලබාගන්නා ක්‍රමය",
+      ["Google Sheet Link එකකින්", "Excel (.xlsx) හෝ CSV ගොනුවක් Upload කර"],
+      horizontal=True,
+  )
+
+  df = None
+  if source_type == "Google Sheet Link එකකින්":
+    sheet_input = st.text_input(
+        "Google Sheet URL එක මෙහි Paste කරන්න",
+        placeholder="https://docs.google.com/spreadsheets/d/.../edit#gid=0",
+        help=(
+            "Google Sheet එකේ Share -> Anyone with the link (Viewer) හෝ File ->"
+            " Share -> Publish to web (CSV) කර link එක දමන්න."
+        ),
+    )
+    if st.button("Sheet එක කියවන්න") and sheet_input.strip():
+      try:
+        csv_url = to_google_sheet_csv_url(sheet_input)
+        st.session_state["import_df"] = pd.read_csv(csv_url).fillna("")
+        st.success("Google Sheet එක සාර්ථකව කියවන ලදී!")
+      except Exception as e:
+        st.error(
+            "Google Sheet එක කියවීමට නොහැකි විය. Sheet එක 'Anyone with the"
+            " link' හෝ 'Publish to web (CSV)' කර ඇත්දැයි පරීක්ෂා කරන්න."
+        )
+        st.caption(str(e)[:300])
+    df = st.session_state.get("import_df")
+  else:
+    uploaded_file = st.file_uploader(
+        "Excel (.xlsx) හෝ CSV (.csv) ගොනුවක් තෝරන්න",
+        type=["csv", "xlsx", "xls"],
+        key="bulk_importer",
+    )
+    if uploaded_file:
+      try:
+        if uploaded_file.name.lower().endswith(".csv"):
+          df = pd.read_csv(uploaded_file).fillna("")
+        else:
+          df = pd.read_excel(uploaded_file).fillna("")
+        st.session_state["import_df"] = df
+      except Exception as e:
+        st.error(
+            "ගොනුව කියවීමට නොහැකි විය. (.xlsx සඳහා openpyxl පැකේජය අවශ්‍ය විය"
+            " හැක.)"
+        )
+        st.caption(str(e)[:300])
+
+  if df is not None and not df.empty:
+    st.markdown(f"**හමු වූ පේළි ගණන: {len(df)}**")
+    st.dataframe(df.head(5), use_container_width=True, hide_index=True)
+    st.markdown("**Columns ගැළපීම (Sheet එකේ තියෙන column නම තෝරන්න)**")
+    cols = ["-- නැත / හිස්ව තබන්න --"] + list(df.columns)
+    mapping = {}
+    for db_col, label in target["fields"].items():
+      default_idx = 0
+      for i, c in enumerate(cols):
+        if c.lower().strip() == db_col.lower():
+          default_idx = i
+          break
+      mapping[db_col] = st.selectbox(
+          f"{label} →", cols, index=default_idx, key=f"map_{db_col}"
+      )
+
+    if st.button("🚀 Supabase වෙත දත්ත සියල්ල ඇතුළත් කරන්න", type="primary"):
+      added = 0
+      failed = 0
+      for _, row in df.iterrows():
+        payload = {}
+        for db_col, sheet_col in mapping.items():
+          if sheet_col != "-- නැත / හිස්ව තබන්න --":
+            val = str(row[sheet_col]).strip()
+            if db_col == "amount":
+              try:
+                val = float(val.replace(",", ""))
+              except Exception:
+                val = 0.0
+            payload[db_col] = val if val != "" else None
+        # අනිවාර්ය නම/මාතෘකාව හිස් නම් skip කරයි
+        if target["table"] in ("students", "teachers") and not payload.get(
+            "name"
+        ):
+          continue
+        if target["table"] in (
+            "library_books",
+            "events",
+            "tasks",
+        ) and not payload.get("title"):
+          continue
+        if target["table"] == "library_books" and not payload.get(
+            "availability"
+        ):
+          payload["availability"] = "ලබාගත හැක"
+        if target["table"] == "tasks" and not payload.get("status"):
+          payload["status"] = "නොකළ"
+        if target["table"] == "finance_entries" and not payload.get(
+            "entry_type"
+        ):
+          payload["entry_type"] = "ආදායම"
+        try:
+          insert_row(target["table"], payload)
+          added += 1
+        except Exception:
+          failed += 1
+      st.success(f"සාර්ථකව ඇතුළත් කළ පේළි: {added} | අසාර්ථක: {failed}")
+      if "import_df" in st.session_state:
+        del st.session_state["import_df"]
+      st.rerun()
+
+
 def dashboard():
   st.title("📚 " + APP_NAME)
   st.caption("දත්ත සුරැකීමේදී ඔබේ අනුමැතිය අවශ්‍යයි.")
@@ -270,6 +463,7 @@ def dashboard():
       "ලේඛන",
       "මුදල්",
       "පුස්තකාලය",
+      "📥 දත්ත ආයාත (Import)",
   ])
   with tabs[0]:
     st.subheader("AI කාර්යාල සහායකයා")
@@ -417,9 +611,7 @@ def dashboard():
       phone = st.text_input("දුරකථන අංකය")
       if st.form_submit_button("ගුරුවරයා එක් කරන්න"):
         if tname.strip():
-          insert_row(
-              "teachers", {"name": tname, "role": role, "phone": phone}
-          )
+          insert_row("teachers", {"name": tname, "role": role, "phone": phone})
           st.rerun()
     st.dataframe(
         pd.DataFrame(teachers)[["name", "role", "phone"]]
@@ -443,7 +635,8 @@ def dashboard():
               f"[පිටුව {i+1}] {p.extract_text() or ''}"
               for i, p in enumerate(reader.pages)
           )
-          file_path = f"{uid()}/{uuid.uuid4().hex}_{uploaded.name.replace('/', '_')}"
+          ext = os.path.splitext(uploaded.name)[1].lower() or ".pdf"
+          file_path = f"{uid()}/{uuid.uuid4().hex}{ext}"
           db().storage.from_("piriven-documents").upload(
               file_path,
               raw,
@@ -460,7 +653,10 @@ def dashboard():
           st.success("PDF ලේඛනය සුරකින ලදී.")
           st.rerun()
         except Exception as e:
-          st.error("PDF ගබඩා කිරීමට නොහැකි විය. Storage bucket සහ අවසර පරීක්ෂා කරන්න.")
+          st.error(
+              "PDF ගබඩා කිරීමට නොහැකි විය. Storage bucket සහ අවසර පරීක්ෂා"
+              " කරන්න."
+          )
           st.caption(str(e)[:400])
     for d in docs:
       st.write(f"📄 {d.get('file_name')}")
@@ -534,6 +730,9 @@ def dashboard():
         use_container_width=True,
         hide_index=True,
     )
+
+  with tabs[8]:
+    render_bulk_import_tab()
 
 
 def main():
