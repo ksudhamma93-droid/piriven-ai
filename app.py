@@ -8,6 +8,7 @@ import base64
 import hashlib
 import asyncio
 import threading
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import pandas as pd
@@ -33,13 +34,16 @@ WEB_DIR = os.path.join(STORAGE_DIR, "websites")
 IMG_DIR = os.path.join(STORAGE_DIR, "images")
 VID_DIR = os.path.join(STORAGE_DIR, "videos")
 OCR_CACHE_DIR = os.path.join(STORAGE_DIR, "ocr_cache")
+AUDIO_CACHE_DIR = os.path.join(STORAGE_DIR, "audio_cache")
 REGISTRY_FILE = os.path.join(STORAGE_DIR, "registry.json")
 NOTES_FILE = os.path.join(STORAGE_DIR, "notes.txt")
+CHAT_HISTORY_FILE = os.path.join(STORAGE_DIR, "chat_history.json")
 
-for d in [PDF_DIR, TABLE_DIR, WEB_DIR, IMG_DIR, VID_DIR, OCR_CACHE_DIR]:
+for d in [PDF_DIR, TABLE_DIR, WEB_DIR, IMG_DIR, VID_DIR, OCR_CACHE_DIR, AUDIO_CACHE_DIR]:
     os.makedirs(d, exist_ok=True)
 
 _REGISTRY_LOCK = threading.Lock()
+_CHAT_LOCK = threading.Lock()
 
 st.set_page_config(
     page_title="පිරිවෙන් AI",
@@ -56,13 +60,13 @@ _manifest = {
     "short_name": "පිරිවෙන් AI",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0b1020",
+    "background_color": "#070b16",
     "theme_color": "#4285F4",
 }
 _manifest_b64 = base64.b64encode(json.dumps(_manifest).encode("utf-8")).decode("ascii")
 
 # ==========================================
-# Native-Like Mobile App CSS
+# Smart Mobile App CSS
 # ==========================================
 st.markdown(
 """
@@ -70,15 +74,18 @@ st.markdown(
 :root {
     --sat: env(safe-area-inset-top, 0px);
     --sab: env(safe-area-inset-bottom, 0px);
-    --app-bg: #0b1020;
-    --card-bg: rgba(255, 255, 255, 0.05);
-    --border-soft: rgba(148, 163, 184, 0.18);
+    --bg-app: #070b16;
+    --bg-surface: rgba(15, 23, 42, 0.78);
+    --bg-bubble: rgba(30, 41, 59, 0.62);
+    --border-hair: rgba(148, 163, 184, 0.16);
+    --accent-grad: linear-gradient(135deg, #4285F4 0%, #9B72CB 52%, #EC4899 100%);
 }
 
 html, body, [data-testid="stAppViewContainer"] {
-    background: radial-gradient(circle at 20% 0%, rgba(66, 133, 244, 0.14), transparent 45%),
-                radial-gradient(circle at 85% 15%, rgba(155, 114, 203, 0.14), transparent 45%),
-                var(--app-bg) !important;
+    background:
+        radial-gradient(circle at 12% 0%, rgba(66, 133, 244, 0.18), transparent 42%),
+        radial-gradient(circle at 90% 8%, rgba(155, 114, 203, 0.16), transparent 40%),
+        var(--bg-app) !important;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
@@ -86,9 +93,9 @@ html, body, [data-testid="stAppViewContainer"] {
 }
 
 .block-container {
-    max-width: 680px !important;
-    padding-top: calc(4.2rem + var(--sat)) !important;
-    padding-bottom: calc(6.8rem + var(--sab)) !important;
+    max-width: 640px !important;
+    padding-top: calc(4.4rem + var(--sat)) !important;
+    padding-bottom: calc(7.6rem + var(--sab)) !important;
     padding-left: 0.85rem !important;
     padding-right: 0.85rem !important;
 }
@@ -97,7 +104,6 @@ html, body, [data-testid="stAppViewContainer"] {
     display: none !important;
 }
 
-/* Keep native header transparent so our fixed app bar shines on mobile */
 header[data-testid="stHeader"] {
     background: transparent !important;
     height: 0 !important;
@@ -109,15 +115,15 @@ header[data-testid="stHeader"] {
 [data-testid="stSidebarCollapsedControl"] {
     opacity: 0.01 !important;
     position: fixed !important;
-    top: calc(0.65rem + var(--sat)) !important;
+    top: calc(0.6rem + var(--sat)) !important;
     left: 0.75rem !important;
     width: 46px !important;
     height: 46px !important;
-    z-index: 999998 !important;
+    z-index: 999997 !important;
 }
 
-/* Fixed Mobile App Top Bar */
-.mobile-topbar {
+/* Native-like Fixed App Bar */
+.smart-topbar {
     position: fixed;
     top: 0;
     left: 0;
@@ -129,20 +135,20 @@ header[data-testid="stHeader"] {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: rgba(11, 16, 32, 0.86);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border-bottom: 1px solid var(--border-soft);
+    background: rgba(7, 11, 22, 0.85);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--border-hair);
     z-index: 999990;
 }
 
-.mobile-topbar-left {
+.smart-topbar-left {
     display: flex;
     align-items: center;
     gap: 10px;
 }
 
-.mobile-menu-btn {
+.smart-menu-btn {
     width: 42px;
     height: 42px;
     border-radius: 14px;
@@ -154,68 +160,113 @@ header[data-testid="stHeader"] {
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    transition: transform 0.12s ease;
 }
 
-.mobile-title-wrap {
+.smart-menu-btn:active {
+    transform: scale(0.94);
+}
+
+.smart-brand {
     display: flex;
     align-items: center;
     gap: 8px;
 }
 
-.mobile-spark {
-    width: 28px;
-    height: 28px;
+.smart-logo {
+    width: 30px;
+    height: 30px;
     border-radius: 10px;
+    background: var(--accent-grad);
+    color: #fff;
+    font-weight: 800;
+    font-size: 0.98rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%);
-    color: #fff;
-    font-weight: 700;
-    font-size: 0.95rem;
+    box-shadow: 0 6px 18px rgba(155, 114, 203, 0.35);
 }
 
-.mobile-title {
+.smart-title {
     font-size: 1rem;
     font-weight: 700;
     color: #f8fafc;
+    letter-spacing: 0.2px;
 }
 
-.mobile-pill {
+.smart-status {
     font-size: 0.7rem;
+    font-weight: 600;
     padding: 4px 10px;
     border-radius: 999px;
-    background: rgba(96, 165, 250, 0.16);
-    color: #93c5fd;
-    font-weight: 600;
+    background: rgba(34, 197, 94, 0.15);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.28);
 }
 
-/* Drawer / Sidebar styling for phones */
+.smart-status.off {
+    background: rgba(251, 191, 36, 0.15);
+    color: #fde047;
+    border-color: rgba(251, 191, 36, 0.3);
+}
+
+.smart-status.offline {
+    background: rgba(248, 113, 113, 0.18);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.35);
+}
+
+.offline-banner {
+    padding: 0.65rem 0.85rem;
+    border-radius: 16px;
+    margin-bottom: 0.75rem;
+    background: rgba(248, 113, 113, 0.14);
+    border: 1px solid rgba(248, 113, 113, 0.35);
+    color: #fecaca;
+    font-size: 0.84rem;
+    line-height: 1.4;
+}
+
+/* Backdrop when sidebar is open on mobile */
+.smart-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.62);
+    backdrop-filter: blur(3px);
+    z-index: 999994;
+}
+
+body.piriven-drawer-open .smart-backdrop {
+    display: block;
+}
+
 section[data-testid="stSidebar"] {
     width: 86vw !important;
     max-width: 350px !important;
-    background: #0f172a !important;
-    border-right: 1px solid var(--border-soft) !important;
+    background: #0d1426 !important;
+    border-right: 1px solid var(--border-hair) !important;
     z-index: 999999 !important;
+    box-shadow: 16px 0 40px rgba(0, 0, 0, 0.55) !important;
 }
 
 /* Hero Greeting */
-.app-hero {
-    padding: 2.2rem 0.5rem 1.2rem 0.5rem;
+.smart-hero {
+    padding: 2.6rem 0.5rem 1.2rem 0.5rem;
     text-align: center;
 }
 
-.app-hero-title {
-    font-size: 1.75rem;
+.smart-hero-title {
+    font-size: 1.85rem;
     font-weight: 800;
-    line-height: 1.25;
-    background: linear-gradient(90deg, #60a5fa 0%, #c084fc 55%, #f472b6 100%);
+    line-height: 1.22;
+    background: linear-gradient(90deg, #60a5fa 0%, #c084fc 52%, #f472b6 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.4rem;
 }
 
-.app-hero-sub {
+.smart-hero-sub {
     font-size: 0.9rem;
     color: rgba(226, 232, 240, 0.72);
 }
@@ -224,30 +275,37 @@ section[data-testid="stSidebar"] {
 div[data-testid="stChatMessage"] {
     border-radius: 20px !important;
     padding: 0.85rem 1rem !important;
-    margin-bottom: 0.7rem !important;
-    background: var(--card-bg) !important;
-    border: 1px solid var(--border-soft) !important;
+    margin-bottom: 0.72rem !important;
+    background: var(--bg-bubble) !important;
+    border: 1px solid var(--border-hair) !important;
 }
 
-/* Buttons */
 div.stButton > button, div.stDownloadButton > button {
     border-radius: 16px !important;
     min-height: 44px !important;
     font-weight: 600 !important;
-    border: 1px solid var(--border-soft) !important;
+    border: 1px solid var(--border-hair) !important;
+    background: rgba(30, 41, 59, 0.55) !important;
+    color: #f1f5f9 !important;
 }
 
-/* Bottom Chat Dock */
+div.stButton > button:active {
+    transform: scale(0.98) !important;
+}
+
+/* Bottom Dock */
 div[data-testid="stBottom"] > div {
-    background: rgba(11, 16, 32, 0.92) !important;
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    padding-bottom: var(--sab) !important;
+    background: rgba(7, 11, 22, 0.92) !important;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-top: 1px solid var(--border-hair) !important;
+    padding-top: 0.35rem !important;
+    padding-bottom: calc(0.35rem + var(--sab)) !important;
 }
 
 div[data-testid="stChatInput"] {
     border-radius: 26px !important;
-    border: 1.5px solid rgba(155, 114, 203, 0.5) !important;
+    border: 1.5px solid rgba(155, 114, 203, 0.52) !important;
 }
 
 div[data-testid="stChatInput"] textarea {
@@ -258,7 +316,7 @@ div[data-testid="stChatInput"] textarea {
     unsafe_allow_html=True,
 )
 
-# Inject PWA manifest & bridge fixed menu button to Streamlit's sidebar toggle
+# PWA manifest + Drawer toggle + Backdrop sync + Network status sync + Auto-scroll
 components.html(
     f"""
     <script>
@@ -273,24 +331,85 @@ components.html(
             }}
             const metaTheme = doc.querySelector('meta[name="theme-color"]') || doc.createElement('meta');
             metaTheme.name = 'theme-color';
-            metaTheme.content = '#0b1020';
+            metaTheme.content = '#070b16';
             doc.head.appendChild(metaTheme);
 
-            const bindBtn = () => {{
-                const btn = doc.getElementById('piriven-menu-btn');
-                if (!btn || btn.dataset.bound) return;
-                btn.dataset.bound = '1';
-                btn.addEventListener('click', () => {{
-                    const toggle =
-                        doc.querySelector('[data-testid="stSidebarCollapsedControl"] button') ||
-                        doc.querySelector('[data-testid="collapsedControl"] button') ||
-                        doc.querySelector('button[data-testid="stBaseButton-header"]') ||
-                        doc.querySelector('[data-testid="stSidebar"] button[kind="header"]');
-                    if (toggle) toggle.click();
-                }});
+            const findToggle = () =>
+                doc.querySelector('[data-testid="stSidebarCollapsedControl"] button') ||
+                doc.querySelector('[data-testid="collapsedControl"] button') ||
+                doc.querySelector('button[data-testid="stBaseButton-header"]') ||
+                doc.querySelector('[data-testid="stSidebar"] button[kind="header"]');
+
+            const syncDrawerClass = () => {{
+                const sb = doc.querySelector('section[data-testid="stSidebar"]');
+                const isOpen = sb && (
+                    sb.getAttribute('aria-expanded') === 'true' ||
+                    sb.getAttribute('data-collapsed') === 'false'
+                );
+                doc.body.classList.toggle('piriven-drawer-open', Boolean(isOpen));
             }};
-            bindBtn();
-            const obs = new MutationObserver(bindBtn);
+
+            const syncNetStatus = () => {{
+                const online = navigator.onLine;
+                const badge = doc.getElementById('piriven-net-badge');
+                const banner = doc.getElementById('piriven-offline-banner');
+                if (badge) {{
+                    const hasKey = badge.dataset.hasKey === '1';
+                    badge.classList.remove('offline', 'off');
+                    if (!online) {{
+                        badge.classList.add('offline');
+                        badge.textContent = 'Offline';
+                    }} else if (!hasKey) {{
+                        badge.classList.add('off');
+                        badge.textContent = 'Key Needed';
+                    }} else {{
+                        badge.textContent = 'AI Ready';
+                    }}
+                }}
+                if (banner) {{
+                    banner.style.display = online ? 'none' : 'block';
+                }}
+                const url = new URL(window.parent.location.href);
+                const currentQP = url.searchParams.get('net');
+                const nextQP = online ? '1' : '0';
+                if (currentQP !== nextQP) {{
+                    url.searchParams.set('net', nextQP);
+                    window.parent.history.replaceState({{}}, '', url.toString());
+                }}
+            }};
+
+            const bindUI = () => {{
+                const btn = doc.getElementById('piriven-menu-btn');
+                if (btn && !btn.dataset.bound) {{
+                    btn.dataset.bound = '1';
+                    btn.addEventListener('click', () => {{
+                        const t = findToggle();
+                        if (t) t.click();
+                        setTimeout(syncDrawerClass, 60);
+                    }});
+                }}
+                const backdrop = doc.getElementById('piriven-backdrop');
+                if (backdrop && !backdrop.dataset.bound) {{
+                    backdrop.dataset.bound = '1';
+                    backdrop.addEventListener('click', () => {{
+                        const t = findToggle();
+                        if (t) t.click();
+                        setTimeout(syncDrawerClass, 60);
+                    }});
+                }}
+                syncDrawerClass();
+                syncNetStatus();
+            }};
+
+            window.parent.addEventListener('online', syncNetStatus);
+            window.parent.addEventListener('offline', syncNetStatus);
+
+            bindUI();
+            const obs = new MutationObserver(() => {{
+                bindUI();
+                const main = doc.querySelector('[data-testid="stMain"]');
+                if (main) main.scrollTop = main.scrollHeight;
+            }});
             obs.observe(doc.body, {{ childList: true, subtree: true }});
         }} catch (e) {{}}
     }})();
@@ -304,6 +423,14 @@ for k in ["k_docs", "k_prog", "k_tbl", "k_img", "k_vid"]:
         st.session_state[k] = 0
 if "runtime_api_key" not in st.session_state:
     st.session_state["runtime_api_key"] = ""
+
+
+def _is_online_client() -> bool:
+    try:
+        net_qp = st.query_params.get("net", "1")
+        return str(net_qp) != "0"
+    except Exception:
+        return True
 
 
 def _get_secret(key: str, default: str = "") -> str:
@@ -337,6 +464,97 @@ def _make_unique_columns(df: pd.DataFrame) -> pd.DataFrame:
 def extract_sheet_id(url: str) -> str:
     m_id = re.search(r"/d/([a-zA-Z0-9-_]+)", url or "")
     return m_id.group(1) if m_id else (url or "").strip()
+
+
+# ==========================================
+# Persistent Chat History (stored_data/)
+# ==========================================
+def _save_audio_asset(mp3_bytes: bytes) -> str:
+    if not mp3_bytes:
+        return ""
+    digest = hashlib.sha256(mp3_bytes).hexdigest()
+    path = os.path.join(AUDIO_CACHE_DIR, f"tts_{digest}.mp3")
+    if not os.path.exists(path):
+        tmp_path = f"{path}.{uuid.uuid4().hex}.tmp"
+        with open(tmp_path, "wb") as f:
+            f.write(mp3_bytes)
+        os.replace(tmp_path, path)
+    return path
+
+
+def load_chat_history() -> list[dict]:
+    with _CHAT_LOCK:
+        if not os.path.exists(CHAT_HISTORY_FILE):
+            return []
+        try:
+            with open(CHAT_HISTORY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, list):
+                return []
+            cleaned = []
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                mp3_path = item.get("mp3_path", "")
+                mp3_bytes = b""
+                if mp3_path and os.path.isfile(mp3_path):
+                    try:
+                        with open(mp3_path, "rb") as af:
+                            mp3_bytes = af.read()
+                    except Exception:
+                        mp3_bytes = b""
+                cleaned.append(
+                    {
+                        "id": item.get("id", uuid.uuid4().hex[:8]),
+                        "ts": item.get("ts", ""),
+                        "q": str(item.get("q", "")),
+                        "a": str(item.get("a", "")),
+                        "mp3": mp3_bytes,
+                        "mp3_path": mp3_path,
+                        "images": item.get("images", []) if isinstance(item.get("images"), list) else [],
+                        "pdfs": item.get("pdfs", []) if isinstance(item.get("pdfs"), list) else [],
+                        "videos": item.get("videos", []) if isinstance(item.get("videos"), list) else [],
+                        "generated_pdf": None,
+                    }
+                )
+            return cleaned
+        except Exception:
+            return []
+
+
+def save_chat_history(messages: list[dict]) -> None:
+    with _CHAT_LOCK:
+        serializable = []
+        for item in messages or []:
+            mp3_bytes = item.get("mp3")
+            mp3_path = item.get("mp3_path", "")
+            if isinstance(mp3_bytes, (bytes, bytearray)) and len(mp3_bytes) > 0:
+                mp3_path = _save_audio_asset(bytes(mp3_bytes))
+            serializable.append(
+                {
+                    "id": item.get("id", uuid.uuid4().hex[:8]),
+                    "ts": item.get("ts") or datetime.now().isoformat(timespec="seconds"),
+                    "q": str(item.get("q", "")),
+                    "a": str(item.get("a", "")),
+                    "mp3_path": mp3_path,
+                    "images": item.get("images", []),
+                    "pdfs": item.get("pdfs", []),
+                    "videos": item.get("videos", []),
+                }
+            )
+        tmp_path = f"{CHAT_HISTORY_FILE}.{uuid.uuid4().hex}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(serializable, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, CHAT_HISTORY_FILE)
+
+
+def clear_chat_history() -> None:
+    with _CHAT_LOCK:
+        if os.path.exists(CHAT_HISTORY_FILE):
+            try:
+                os.remove(CHAT_HISTORY_FILE)
+            except Exception:
+                pass
 
 
 # ==========================================
@@ -763,61 +981,73 @@ def delete_website_item(item_id: str) -> None:
 # ==========================================
 # Deep PDF, Image & Video Readers (Disk Cached)
 # ==========================================
-def describe_image_disk_cached(img_bytes: bytes, mime_type: str, api_key: str) -> str:
-    if not img_bytes or not api_key:
+def describe_image_disk_cached(img_bytes: bytes, mime_type: str, api_key: str, is_online: bool = True) -> str:
+    if not img_bytes:
         return ""
     digest = hashlib.sha256(img_bytes).hexdigest()
     cache_path = os.path.join(OCR_CACHE_DIR, f"img_{digest}.txt")
     if os.path.exists(cache_path):
         with open(cache_path, "r", encoding="utf-8") as f:
             return f.read()
+    if not api_key or not is_online:
+        return ""
 
     client = get_gemini_client(api_key)
     prompt = "මෙම ඡායාරූපයේ ඇති සියලුම සිංහල, පාලි, ඉංග්‍රීසි අකුරු, නම්, දිනයන්, අංක, වගු සහ විස්තර පැහැදිලිව සිංහලෙන් ලියන්න."
-    resp = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=[types.Part.from_bytes(data=img_bytes, mime_type=mime_type or "image/png"), prompt],
-    )
-    extracted = (resp.text or "").strip()
-    if extracted:
-        with open(cache_path, "w", encoding="utf-8") as f:
-            f.write(extracted)
-    return extracted
+    try:
+        resp = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=[types.Part.from_bytes(data=img_bytes, mime_type=mime_type or "image/png"), prompt],
+        )
+        extracted = (resp.text or "").strip()
+        if extracted:
+            with open(cache_path, "w", encoding="utf-8") as f:
+                f.write(extracted)
+        return extracted
+    except Exception:
+        return ""
 
 
-def describe_video_disk_cached(video_bytes: bytes, mime_type: str, api_key: str) -> str:
-    if not video_bytes or not api_key:
+def describe_video_disk_cached(video_bytes: bytes, mime_type: str, api_key: str, is_online: bool = True) -> str:
+    if not video_bytes:
         return ""
     digest = hashlib.sha256(video_bytes).hexdigest()
     cache_path = os.path.join(OCR_CACHE_DIR, f"vid_{digest}.txt")
     if os.path.exists(cache_path):
         with open(cache_path, "r", encoding="utf-8") as f:
             return f.read()
+    if not api_key or not is_online:
+        return ""
 
     if len(video_bytes) > 15 * 1024 * 1024:
         return "වීඩියෝ ගොනුව විශාලයි (වාදනය සඳහා ගබඩා කර ඇත)."
 
     client = get_gemini_client(api_key)
     prompt = "මෙම වීඩියෝවේ දර්ශන, කතාබහ, තිරයේ අකුරු සහ වැදගත් කරුණු සිංහලෙන් විස්තර කරන්න."
-    resp = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=[types.Part.from_bytes(data=video_bytes, mime_type=mime_type or "video/mp4"), prompt],
-    )
-    extracted = (resp.text or "").strip()
-    if extracted:
-        with open(cache_path, "w", encoding="utf-8") as f:
-            f.write(extracted)
-    return extracted
+    try:
+        resp = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=[types.Part.from_bytes(data=video_bytes, mime_type=mime_type or "video/mp4"), prompt],
+        )
+        extracted = (resp.text or "").strip()
+        if extracted:
+            with open(cache_path, "w", encoding="utf-8") as f:
+                f.write(extracted)
+        return extracted
+    except Exception:
+        return ""
 
 
-def ocr_pdf_with_gemini(file_bytes: bytes, api_key: str) -> str:
-    if not file_bytes or not api_key:
+def ocr_pdf_with_gemini(file_bytes: bytes, api_key: str, is_online: bool = True) -> str:
+    if not file_bytes:
         return ""
     digest = hashlib.sha256(file_bytes).hexdigest()
     cache_path = os.path.join(OCR_CACHE_DIR, f"v2_{digest}.txt")
     if os.path.exists(cache_path):
         with open(cache_path, "r", encoding="utf-8") as f:
             return f.read()
+    if not api_key or not is_online:
+        return ""
 
     client = get_gemini_client(api_key)
     prompt = (
@@ -843,7 +1073,7 @@ def _looks_garbled_legacy_font(text: str) -> bool:
     return strange_symbols > 15 and sinhala_chars < 10
 
 
-def read_pdf_bytes_fast(file_bytes: bytes, api_key: str = "") -> tuple[str, str]:
+def read_pdf_bytes_fast(file_bytes: bytes, api_key: str = "", is_online: bool = True) -> tuple[str, str]:
     if not file_bytes:
         return "", "හිස් ගොනුවකි"
 
@@ -870,9 +1100,9 @@ def read_pdf_bytes_fast(file_bytes: bytes, api_key: str = "") -> tuple[str, str]
         or _looks_garbled_legacy_font(pypdf_text)
     )
 
-    if needs_vision_ocr and api_key:
+    if needs_vision_ocr and api_key and is_online:
         try:
-            ocr_text = ocr_pdf_with_gemini(file_bytes, api_key)
+            ocr_text = ocr_pdf_with_gemini(file_bytes, api_key, is_online=is_online)
             if ocr_text:
                 return f"[Gemini Vision OCR]\n{ocr_text}", f"Vision OCR ({total_pages} පිටු)"
         except Exception as e:
@@ -1154,18 +1384,33 @@ def _run_coro_sync(coro, timeout: float = 10.0):
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -> bytes:
+def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str, is_online: bool = True) -> bytes:
+    digest = hashlib.sha256(f"{voice}|{rate}|{pitch}|{text}".encode("utf-8")).hexdigest()
+    disk_mp3 = os.path.join(AUDIO_CACHE_DIR, f"tts_{digest}.mp3")
+    if os.path.exists(disk_mp3):
+        try:
+            with open(disk_mp3, "rb") as f:
+                return f.read()
+        except Exception:
+            pass
+    if not is_online:
+        return b""
     try:
-        return _run_coro_sync(_synth_mp3_bytes(text, voice, rate, pitch), timeout=10.0) or b""
+        data = _run_coro_sync(_synth_mp3_bytes(text, voice, rate, pitch), timeout=10.0) or b""
+        if data:
+            _save_audio_asset(data)
+        return data
     except Exception:
         return b""
 
 
-def render_sidebar_controls() -> str:
+def render_sidebar_controls(is_online: bool) -> str:
     secret_key = _get_secret("GEMINI_API_KEY", "")
     active_key = secret_key or st.session_state.get("runtime_api_key", "")
 
     with st.expander("▸ 🔑 API Key & සැකසුම්", expanded=not bool(active_key)):
+        if not is_online:
+            st.warning("Offline mode: Cached දත්ත සහ chat history පමණි.")
         if active_key:
             st.success("AI සක්‍රියයි")
         else:
@@ -1180,10 +1425,33 @@ def render_sidebar_controls() -> str:
                 st.session_state["runtime_api_key"] = entered_key
                 active_key = entered_key
 
-        if st.button("🔄 දත්ත නැවුම් කරන්න", key="btn_refresh_sb", use_container_width=True):
+        if st.button("🔄 දත්ත නැවුම් කරන්න", key="btn_refresh_sb", use_container_width=True, disabled=not is_online):
             st.cache_data.clear()
             rescan_all_websites()
             st.success("නැවුම් විය!")
+            st.rerun()
+
+    with st.expander("▸ 💬 සංවාද ඉතිහාසය", expanded=False):
+        msg_cnt = len(st.session_state.get("messages", []))
+        st.caption(f"සුරැකුණු පණිවිඩ: {msg_cnt} • stored_data/chat_history.json")
+        if msg_cnt > 0:
+            export_payload = json.dumps(
+                [{"q": m.get("q", ""), "a": m.get("a", ""), "ts": m.get("ts", "")} for m in st.session_state.messages],
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            st.download_button(
+                "📤 History JSON බාගත කරන්න",
+                data=export_payload,
+                file_name="piriven_chat_history.json",
+                mime="application/json",
+                key="btn_export_hist",
+                use_container_width=True,
+            )
+        if st.button("🗑️ History මකන්න", key="btn_clear_hist", use_container_width=True):
+            st.session_state.messages = []
+            st.session_state.pending_report = None
+            clear_chat_history()
             st.rerun()
 
     with st.expander("▸ ➕ දත්ත ඇතුළත් කරන්න", expanded=False):
@@ -1273,7 +1541,7 @@ def render_sidebar_controls() -> str:
         with st.expander("▸ 🌐 Websites", expanded=False):
             web_title_in = st.text_input("නම:", placeholder="නිවේදන", key="w_title_sb")
             web_url_in = st.text_input("URL:", placeholder="https://example.com", key="w_url_sb")
-            if st.button("🌐 Scan කරන්න", key="btn_scan_web_sb", use_container_width=True):
+            if st.button("🌐 Scan කරන්න", key="btn_scan_web_sb", use_container_width=True, disabled=not is_online):
                 with st.spinner("Scan වෙමින්..."):
                     ok, msg = save_scanned_website(web_title_in, web_url_in)
                 if ok:
@@ -1357,9 +1625,16 @@ def render_sidebar_controls() -> str:
     return active_key
 
 
+if "messages" not in st.session_state:
+    st.session_state.messages = load_chat_history()
+if "pending_report" not in st.session_state:
+    st.session_state.pending_report = None
+
+is_online = _is_online_client()
+
 with st.sidebar:
     st.markdown("### 🤖 පිරිවෙන් AI")
-    sidebar_key = render_sidebar_controls()
+    sidebar_key = render_sidebar_controls(is_online)
 
 voice_label = st.session_state.get("sb_voice_label", "සමීර (පිරිමි)")
 voice_id = "si-LK-SameeraNeural" if "සමීර" in voice_label else "si-LK-ThiliniNeural"
@@ -1369,7 +1644,7 @@ auto_speak = bool(st.session_state.get("sb_auto_speak", False))
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
+def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str, online_flag: bool) -> dict:
     reg = json.loads(reg_json)
     docs_chunks, prog_chunks, img_chunks, vid_chunks, web_chunks = [], [], [], [], []
     text_sources: list[tuple[str, str]] = []
@@ -1383,14 +1658,14 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
             return None
         with open(im["path"], "rb") as f:
             raw = f.read()
-        desc = describe_image_disk_cached(raw, im.get("mime", "image/png"), api_key) if api_key else ""
+        desc = describe_image_disk_cached(raw, im.get("mime", "image/png"), api_key, is_online=online_flag)
         return ("img", im, desc)
 
     def _job_video(vd: dict):
         if vd.get("type") == "file" and os.path.isfile(vd.get("path", "")):
             with open(vd["path"], "rb") as f:
                 raw = f.read()
-            desc = describe_video_disk_cached(raw, vd.get("mime", "video/mp4"), api_key) if api_key else ""
+            desc = describe_video_disk_cached(raw, vd.get("mime", "video/mp4"), api_key, is_online=online_flag)
             return ("vid_file", vd, desc)
         if vd.get("type") == "link":
             return ("vid_link", vd, vd.get("url", ""))
@@ -1400,10 +1675,12 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
         if not os.path.isfile(p.get("path", "")):
             return None
         with open(p["path"], "rb") as f:
-            txt, _ = read_pdf_bytes_fast(f.read(), api_key)
+            txt, _ = read_pdf_bytes_fast(f.read(), api_key, is_online=online_flag)
         return ("pdf", p, txt)
 
     def _job_sheet(s: dict):
+        if not online_flag:
+            return ("sheet", s, pd.DataFrame())
         sdf, _ = load_gsheet_df(s["url"], s["title"])
         return ("sheet", s, sdf)
 
@@ -1500,7 +1777,7 @@ reg_active = load_registry_raw()
 notes_active = load_notes_text()
 api_key = sidebar_key or _get_secret("GEMINI_API_KEY", "") or st.session_state.get("runtime_api_key", "")
 
-kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_active)
+kb = assemble_knowledge_cached(json.dumps(reg_active, ensure_ascii=False), api_key, notes_active, is_online)
 df_combined_tables: pd.DataFrame = kb["df_combined"]
 all_text_sources: list[tuple[str, str]] = kb["text_sources"]
 
@@ -1537,13 +1814,11 @@ def build_system_instruction(targeted_matches: str = "") -> str:
 """
 
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "pending_report" not in st.session_state:
-    st.session_state.pending_report = None
-
-
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav", attached_files=None):
+    if not is_online:
+        st.warning("ඔබ දැනට Offline සිටී. සුරැකුණු සංවාද සහ ගොනු බැලිය හැක; නව AI පිළිතුරු සඳහා අන්තර්ජාල සම්බන්ධතාව අවශ්‍යයි.")
+        return
+
     if not api_key:
         st.warning("ඉහළ වම් ☰ බොත්තම ඔබා Gemini API Key එක ඇතුළත් කරන්න.")
         return
@@ -1552,18 +1827,22 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
         rep = st.session_state["pending_report"]
         pdf_bytes_out = generate_report_pdf_bytes(rep["title"], rep["content"])
         reply_msg = f"**{rep['title']}** PDF වාර්තාව සකස් කර ඇත."
-        mp3_bytes = text_to_sinhala_audio_cached(reply_msg, voice_id, voice_rate, voice_pitch) if auto_speak else b""
+        mp3_bytes = text_to_sinhala_audio_cached(reply_msg, voice_id, voice_rate, voice_pitch, is_online=is_online) if auto_speak else b""
         st.session_state.messages.append(
             {
+                "id": uuid.uuid4().hex[:8],
+                "ts": datetime.now().isoformat(timespec="seconds"),
                 "q": user_text.strip(),
                 "a": reply_msg,
                 "mp3": mp3_bytes if isinstance(mp3_bytes, (bytes, bytearray)) and len(mp3_bytes) > 0 else b"",
+                "mp3_path": "",
                 "images": [],
                 "pdfs": [],
                 "videos": [],
                 "generated_pdf": {"filename": f"piriven_report_{uuid.uuid4().hex[:5]}.pdf", "bytes": pdf_bytes_out},
             }
         )
+        save_chat_history(st.session_state.messages)
         st.session_state["pending_report"] = None
         return
 
@@ -1612,7 +1891,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
         )
         reply = (resp.text or "").strip() or "පිළිතුරක් සකස් කළ නොහැකි විය."
     except Exception as e:
-        st.error(f"දෝෂයක්: {e}")
+        st.error(f"දෝෂයක් (ජාල/API): {e}")
         return
 
     report_triggers = ["වාර්තා", "වාර්තාව", "සාරාංශ", "ලැයිස්තු", "report", "summary", "pdf ගොනුවක් ලෙස"]
@@ -1632,50 +1911,80 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
         kb["vid_descriptions"],
     )
 
-    mp3_bytes = text_to_sinhala_audio_cached(reply, voice_id, voice_rate, voice_pitch) if auto_speak else b""
+    mp3_bytes = text_to_sinhala_audio_cached(reply, voice_id, voice_rate, voice_pitch, is_online=is_online) if auto_speak else b""
     st.session_state.messages.append(
         {
+            "id": uuid.uuid4().hex[:8],
+            "ts": datetime.now().isoformat(timespec="seconds"),
             "q": display_q,
             "a": reply,
             "mp3": mp3_bytes if isinstance(mp3_bytes, (bytes, bytearray)) and len(mp3_bytes) > 0 else b"",
+            "mp3_path": "",
             "images": matched["images"],
             "pdfs": matched["pdfs"],
             "videos": matched["videos"],
             "generated_pdf": None,
         }
     )
+    save_chat_history(st.session_state.messages)
 
 
 # ==========================================
-# Fixed Mobile App Bar (Chat Only Main Screen)
+# Fixed Smart Mobile Bar + Backdrop
 # ==========================================
-status_pill = "AI Ready" if api_key else "Setup"
+has_key_flag = "1" if api_key else "0"
+if not is_online:
+    status_cls = "offline"
+    status_txt = "Offline"
+elif api_key:
+    status_cls = ""
+    status_txt = "AI Ready"
+else:
+    status_cls = "off"
+    status_txt = "Key Needed"
+
 st.markdown(
     f"""
-    <div class="mobile-topbar">
-        <div class="mobile-topbar-left">
-            <button id="piriven-menu-btn" class="mobile-menu-btn" type="button" aria-label="Menu">☰</button>
-            <div class="mobile-title-wrap">
-                <div class="mobile-spark">✦</div>
-                <div class="mobile-title">පිරිවෙන් AI</div>
+    <div id="piriven-backdrop" class="smart-backdrop"></div>
+    <div class="smart-topbar">
+        <div class="smart-topbar-left">
+            <button id="piriven-menu-btn" class="smart-menu-btn" type="button" aria-label="Menu">☰</button>
+            <div class="smart-brand">
+                <div class="smart-logo">✦</div>
+                <div class="smart-title">පිරිවෙන් AI</div>
             </div>
         </div>
-        <div class="mobile-pill">{status_pill}</div>
+        <div id="piriven-net-badge" data-has-key="{has_key_flag}" class="smart-status {status_cls}">{status_txt}</div>
+    </div>
+    <div id="piriven-offline-banner" class="offline-banner" style="display: {'none' if is_online else 'block'};">
+        Offline mode: සුරැකුණු සංවාද සහ <code>stored_data/</code> ගොනු පමණක් පෙන්වයි.
     </div>
     """,
     unsafe_allow_html=True,
 )
 
+# ==========================================
+# Main Screen: Chat Only + Minimal Chips
+# ==========================================
 if not st.session_state.messages:
     st.markdown(
         """
-        <div class="app-hero">
-            <div class="app-hero-title">ආයුබෝවන්</div>
-            <div class="app-hero-sub">පහළ තීරුවෙන් අසන්න • ෆයිල් සහ සැකසුම් සඳහා ☰ ඔබන්න</div>
+        <div class="smart-hero">
+            <div class="smart-hero-title">ආයුබෝවන්</div>
+            <div class="smart-hero-sub">පහළ තීරුවෙන් අසන්න • ෆයිල් සහ සැකසුම් සඳහා ☰ ඔබන්න</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("📊 වගු සාරාංශය", key="chip_tbl", use_container_width=True, disabled=not is_online):
+            handle_turn("සියලුම Google Sheets සහ වගු වල සාරාංශ වාර්තාවක් දෙන්න.")
+            st.rerun()
+    with c2:
+        if st.button("📄 PDF සාරාංශය", key="chip_pdf", use_container_width=True, disabled=not is_online):
+            handle_turn("ගබඩා කර ඇති PDF ලේඛනවල වැදගත් කරුණු සාරාංශ කරන්න.")
+            st.rerun()
 
 for idx, item in enumerate(st.session_state.messages):
     with st.chat_message("user", avatar="👤"):
@@ -1724,7 +2033,7 @@ for idx, item in enumerate(st.session_state.messages):
                             st.video(b_vid)
                     except Exception:
                         pass
-                elif vd_obj.get("url"):
+                elif vd_obj.get("url") and is_online:
                     try:
                         st.video(vd_obj["url"])
                     except Exception:
@@ -1755,16 +2064,18 @@ for idx, item in enumerate(st.session_state.messages):
                 pass
 
 if st.session_state.messages:
-    if st.button("✦ නව සංවාදයක්", use_container_width=True):
+    if st.button("✦ නව සංවාදයක්", key="btn_new_chat", use_container_width=True):
         st.session_state.messages = []
         st.session_state.pending_report = None
+        clear_chat_history()
         st.rerun()
 
 chat_submission = st.chat_input(
-    "පිරිවෙන් AI වෙතින් අසන්න...",
+    "පිරිවෙන් AI වෙතින් අසන්න..." if is_online else "Offline • සුරැකුණු දත්ත පමණි",
     accept_file="multiple",
     file_type=["png", "jpg", "jpeg", "webp", "pdf"],
     accept_audio=True,
+    disabled=not is_online,
     key="office_chat_input",
 )
 
