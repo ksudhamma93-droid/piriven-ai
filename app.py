@@ -48,7 +48,7 @@ st.set_page_config(
 )
 
 # ==========================================
-# Clean Gemini-Style Mobile App CSS
+# Mobile-First Gemini CSS (Menu Button Always Visible)
 # ==========================================
 st.markdown(
 """
@@ -67,43 +67,61 @@ html, body, [class*="css"] {
 
 .block-container {
     max-width: 720px !important;
-    padding-top: calc(0.6rem + var(--sat)) !important;
-    padding-bottom: calc(6.5rem + var(--sab)) !important;
-    padding-left: 0.85rem !important;
-    padding-right: 0.85rem !important;
+    padding-top: calc(3.4rem + var(--sat)) !important;
+    padding-bottom: calc(6.8rem + var(--sab)) !important;
+    padding-left: 0.75rem !important;
+    padding-right: 0.75rem !important;
 }
 
 #MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
     display: none !important;
-    visibility: hidden !important;
 }
 
+/* Keep top header visible on mobile so the sidebar toggle works */
 header[data-testid="stHeader"] {
-    background: transparent !important;
-    height: 2.8rem !important;
+    background: rgba(15, 23, 42, 0.72) !important;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    height: 3.2rem !important;
     visibility: visible !important;
     display: flex !important;
+    align-items: center !important;
+    z-index: 999990 !important;
 }
 
 [data-testid="collapsedControl"],
+[data-testid="stSidebarCollapsedControl"],
+button[data-testid="stBaseButton-header"],
+button[data-testid="stBaseButton-headerNoPadding"],
 button[kind="header"] {
     visibility: visible !important;
-    display: flex !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     opacity: 1 !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    border-radius: 12px !important;
+    background: rgba(66, 133, 244, 0.18) !important;
+    border: 1px solid rgba(155, 114, 203, 0.45) !important;
     z-index: 999999 !important;
+}
+
+section[data-testid="stSidebar"] {
+    width: 84vw !important;
+    max-width: 340px !important;
+    z-index: 999995 !important;
 }
 
 .gemini-appbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.55rem 0.9rem;
-    border-radius: 24px;
-    background: rgba(130, 140, 160, 0.08);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(130, 140, 160, 0.16);
-    margin-bottom: 0.85rem;
+    padding: 0.55rem 0.85rem;
+    border-radius: 20px;
+    background: rgba(130, 140, 160, 0.10);
+    border: 1px solid rgba(130, 140, 160, 0.18);
+    margin-bottom: 0.8rem;
 }
 
 .gemini-brand {
@@ -123,7 +141,6 @@ button[kind="header"] {
     background: linear-gradient(135deg, #4285F4 0%, #9B72CB 50%, #D96570 100%);
     color: #fff;
     font-weight: 700;
-    box-shadow: 0 4px 12px rgba(155, 114, 203, 0.35);
 }
 
 .gemini-name {
@@ -136,7 +153,7 @@ button[kind="header"] {
     font-size: 0.7rem;
     padding: 3px 9px;
     border-radius: 999px;
-    background: rgba(66, 133, 244, 0.14);
+    background: rgba(66, 133, 244, 0.16);
     color: #60a5fa;
     font-weight: 600;
 }
@@ -147,7 +164,7 @@ button[kind="header"] {
 }
 
 .gemini-hello {
-    font-size: 1.72rem;
+    font-size: 1.65rem;
     font-weight: 700;
     line-height: 1.25;
     background: linear-gradient(90deg, #4285F4 0%, #9B72CB 52%, #D96570 100%);
@@ -157,32 +174,29 @@ button[kind="header"] {
 }
 
 .gemini-sub {
-    font-size: 0.92rem;
-    opacity: 0.75;
+    font-size: 0.9rem;
+    opacity: 0.78;
 }
 
 div.stButton > button, div.stDownloadButton > button {
-    border-radius: 20px !important;
-    min-height: 42px !important;
-    padding: 0.45rem 0.85rem !important;
-    font-size: 0.86rem !important;
+    border-radius: 16px !important;
+    min-height: 44px !important;
+    padding: 0.5rem 0.85rem !important;
+    font-size: 0.88rem !important;
     font-weight: 600 !important;
-    border: 1px solid rgba(130, 140, 160, 0.22) !important;
-    background: rgba(130, 140, 160, 0.06) !important;
 }
 
 div[data-testid="stChatMessage"] {
-    border-radius: 22px !important;
-    padding: 0.85rem 1rem !important;
+    border-radius: 20px !important;
+    padding: 0.8rem 0.95rem !important;
     margin-bottom: 0.65rem !important;
-    border: 1px solid rgba(130, 140, 160, 0.14);
+    border: 1px solid rgba(130, 140, 160, 0.16);
 }
 
 div[data-testid="stChatInput"] {
-    border-radius: 30px !important;
+    border-radius: 26px !important;
     margin-bottom: calc(6px + var(--sab)) !important;
-    border: 1.5px solid rgba(155, 114, 203, 0.45) !important;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22) !important;
+    border: 1.5px solid rgba(155, 114, 203, 0.5) !important;
 }
 
 div[data-testid="stChatInput"] textarea {
@@ -671,7 +685,6 @@ def describe_image_disk_cached(img_bytes: bytes, mime_type: str, api_key: str) -
     resp = client.models.generate_content(
         model=MODEL_NAME,
         contents=[types.Part.from_bytes(data=img_bytes, mime_type=mime_type or "image/png"), prompt],
-        config=types.GenerateContentConfig(temperature=0.1),
     )
     extracted = (resp.text or "").strip()
     if extracted:
@@ -697,7 +710,6 @@ def describe_video_disk_cached(video_bytes: bytes, mime_type: str, api_key: str)
     resp = client.models.generate_content(
         model=MODEL_NAME,
         contents=[types.Part.from_bytes(data=video_bytes, mime_type=mime_type or "video/mp4"), prompt],
-        config=types.GenerateContentConfig(temperature=0.1),
     )
     extracted = (resp.text or "").strip()
     if extracted:
@@ -723,7 +735,6 @@ def ocr_pdf_with_gemini(file_bytes: bytes, api_key: str) -> str:
     resp = client.models.generate_content(
         model=MODEL_NAME,
         contents=[types.Part.from_bytes(data=file_bytes, mime_type="application/pdf"), prompt],
-        config=types.GenerateContentConfig(temperature=0.05),
     )
     extracted = (resp.text or "").strip()
     if extracted:
@@ -1059,7 +1070,6 @@ def text_to_sinhala_audio_cached(text: str, voice: str, rate: str, pitch: str) -
 
 
 def render_sidebar_controls() -> str:
-    """Sidebar තුළ API Key, දත්ත ඇතුළත් කිරීම සහ ඊතලයකින් (expander) ගොනු ලැයිස්තුව පෙන්වයි."""
     secret_key = _get_secret("GEMINI_API_KEY", "")
     active_key = secret_key or st.session_state.get("runtime_api_key", "")
 
@@ -1248,17 +1258,13 @@ def render_sidebar_controls() -> str:
                 st.rerun()
 
     with st.expander("▸ 🎙️ කටහඬ සැකසුම්", expanded=False):
-        voice_label = st.selectbox("කටහඬ:", ["සමීර (පිරිමි)", "තිලිණි (කාන්තා)"], key="sb_voice_label")
+        st.selectbox("කටහඬ:", ["සමීර (පිරිමි)", "තිලිණි (කාන්තා)"], key="sb_voice_label")
         st.select_slider("වේගය:", ["-10%", "-6%", "0%", "+5%", "+10%"], value="+5%", key="sb_voice_rate")
         st.checkbox("Auto-TTS (හඬින් කියවන්න)", value=False, key="sb_auto_speak")
-        _ = voice_label
 
     return active_key
 
 
-# ==========================================
-# Sidebar: Controls & Data Manager
-# ==========================================
 with st.sidebar:
     st.markdown("### 🤖 පිරිවෙන් AI")
     sidebar_key = render_sidebar_controls()
@@ -1270,9 +1276,6 @@ voice_rate = st.session_state.get("sb_voice_rate", "+5%")
 auto_speak = bool(st.session_state.get("sb_auto_speak", False))
 
 
-# ==========================================
-# Fast Safe Knowledge Assembly (Non-Blocking)
-# ==========================================
 @st.cache_data(ttl=1800, show_spinner=False)
 def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> dict:
     reg = json.loads(reg_json)
@@ -1297,7 +1300,7 @@ def assemble_knowledge_cached(reg_json: str, api_key: str, notes_txt: str) -> di
                 raw = f.read()
             desc = describe_video_disk_cached(raw, vd.get("mime", "video/mp4"), api_key) if api_key else ""
             return ("vid_file", vd, desc)
-        elif vd.get("type") == "link":
+        if vd.get("type") == "link":
             return ("vid_link", vd, vd.get("url", ""))
         return None
 
@@ -1450,7 +1453,7 @@ if "pending_report" not in st.session_state:
 
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav", attached_files=None):
     if not api_key:
-        st.warning("වම් පස Menu එකෙන් (▸) Gemini API Key එක ඇතුළත් කරන්න.")
+        st.warning("ඉහළ වම් Menu (☰) විවෘත කර Gemini API Key එක ඇතුළත් කරන්න.")
         return
 
     if user_text and st.session_state.get("pending_report") and is_affirmative_pdf_reply(user_text):
@@ -1513,7 +1516,7 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
         resp = client.models.generate_content(
             model=MODEL_NAME,
             contents=contents,
-            config=types.GenerateContentConfig(system_instruction=sys_prompt, temperature=0.1),
+            config=types.GenerateContentConfig(system_instruction=sys_prompt),
         )
         reply = (resp.text or "").strip() or "පිළිතුරක් සකස් කළ නොහැකි විය."
     except Exception as e:
@@ -1574,7 +1577,7 @@ if not st.session_state.messages:
 """
 <div class="gemini-hero">
     <div class="gemini-hello">ආයුබෝවන්, මම සූදානම්</div>
-    <div class="gemini-sub">පහළ තීරුවෙන් අසන්න (ෆයිල් බැලීමට හෝ එකතු කිරීමට වම් Menu ▸ විවෘත කරන්න)</div>
+    <div class="gemini-sub">පහළ තීරුවෙන් අසන්න (ෆයිල් බැලීමට හෝ එකතු කිරීමට ඉහළ වම් Menu ☰ ඔබන්න)</div>
 </div>
 """,
         unsafe_allow_html=True,
