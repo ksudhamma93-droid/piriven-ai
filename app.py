@@ -13,6 +13,7 @@ import requests
 import pandas as pd
 import edge_tts
 import streamlit as st
+import streamlit.components.v1 as components
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from google import genai
@@ -42,13 +43,26 @@ _REGISTRY_LOCK = threading.Lock()
 
 st.set_page_config(
     page_title="පිරිවෙන් AI",
-    page_icon="🤖",
+    page_icon="✦",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
 
 # ==========================================
-# Mobile-First Gemini CSS (Menu Button Always Visible)
+# PWA Manifest (Add to Home Screen)
+# ==========================================
+_manifest = {
+    "name": "පිරිවෙන් AI",
+    "short_name": "පිරිවෙන් AI",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#0b1020",
+    "theme_color": "#4285F4",
+}
+_manifest_b64 = base64.b64encode(json.dumps(_manifest).encode("utf-8")).decode("ascii")
+
+# ==========================================
+# Native-Like Mobile App CSS
 # ==========================================
 st.markdown(
 """
@@ -56,9 +70,15 @@ st.markdown(
 :root {
     --sat: env(safe-area-inset-top, 0px);
     --sab: env(safe-area-inset-bottom, 0px);
+    --app-bg: #0b1020;
+    --card-bg: rgba(255, 255, 255, 0.05);
+    --border-soft: rgba(148, 163, 184, 0.18);
 }
 
-html, body, [class*="css"] {
+html, body, [data-testid="stAppViewContainer"] {
+    background: radial-gradient(circle at 20% 0%, rgba(66, 133, 244, 0.14), transparent 45%),
+                radial-gradient(circle at 85% 15%, rgba(155, 114, 203, 0.14), transparent 45%),
+                var(--app-bg) !important;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans Sinhala', sans-serif;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
@@ -66,136 +86,167 @@ html, body, [class*="css"] {
 }
 
 .block-container {
-    max-width: 720px !important;
-    padding-top: calc(3.4rem + var(--sat)) !important;
+    max-width: 680px !important;
+    padding-top: calc(4.2rem + var(--sat)) !important;
     padding-bottom: calc(6.8rem + var(--sab)) !important;
-    padding-left: 0.75rem !important;
-    padding-right: 0.75rem !important;
+    padding-left: 0.85rem !important;
+    padding-right: 0.85rem !important;
 }
 
 #MainMenu, footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"], div[data-testid="stStatusWidget"] {
     display: none !important;
 }
 
-/* Keep top header visible on mobile so the sidebar toggle works */
+/* Keep native header transparent so our fixed app bar shines on mobile */
 header[data-testid="stHeader"] {
-    background: rgba(15, 23, 42, 0.72) !important;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    height: 3.2rem !important;
-    visibility: visible !important;
-    display: flex !important;
-    align-items: center !important;
-    z-index: 999990 !important;
+    background: transparent !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    overflow: visible !important;
 }
 
 [data-testid="collapsedControl"],
-[data-testid="stSidebarCollapsedControl"],
-button[data-testid="stBaseButton-header"],
-button[data-testid="stBaseButton-headerNoPadding"],
-button[kind="header"] {
-    visibility: visible !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    opacity: 1 !important;
-    min-width: 44px !important;
-    min-height: 44px !important;
-    border-radius: 12px !important;
-    background: rgba(66, 133, 244, 0.18) !important;
-    border: 1px solid rgba(155, 114, 203, 0.45) !important;
-    z-index: 999999 !important;
+[data-testid="stSidebarCollapsedControl"] {
+    opacity: 0.01 !important;
+    position: fixed !important;
+    top: calc(0.65rem + var(--sat)) !important;
+    left: 0.75rem !important;
+    width: 46px !important;
+    height: 46px !important;
+    z-index: 999998 !important;
 }
 
-section[data-testid="stSidebar"] {
-    width: 84vw !important;
-    max-width: 340px !important;
-    z-index: 999995 !important;
-}
-
-.gemini-appbar {
+/* Fixed Mobile App Top Bar */
+.mobile-topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding-top: calc(0.55rem + var(--sat));
+    padding-bottom: 0.55rem;
+    padding-left: 0.85rem;
+    padding-right: 0.85rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.55rem 0.85rem;
-    border-radius: 20px;
-    background: rgba(130, 140, 160, 0.10);
-    border: 1px solid rgba(130, 140, 160, 0.18);
-    margin-bottom: 0.8rem;
+    background: rgba(11, 16, 32, 0.86);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--border-soft);
+    z-index: 999990;
 }
 
-.gemini-brand {
+.mobile-topbar-left {
     display: flex;
     align-items: center;
     gap: 10px;
 }
 
-.gemini-spark {
-    width: 34px;
-    height: 34px;
-    border-radius: 12px;
-    display: flex;
+.mobile-menu-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    border: 1px solid rgba(155, 114, 203, 0.45);
+    background: rgba(66, 133, 244, 0.16);
+    color: #f8fafc;
+    font-size: 1.2rem;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.15rem;
-    background: linear-gradient(135deg, #4285F4 0%, #9B72CB 50%, #D96570 100%);
+    cursor: pointer;
+}
+
+.mobile-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mobile-spark {
+    width: 28px;
+    height: 28px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #4285F4 0%, #9B72CB 55%, #D96570 100%);
     color: #fff;
     font-weight: 700;
+    font-size: 0.95rem;
 }
 
-.gemini-name {
-    font-size: 1.02rem;
+.mobile-title {
+    font-size: 1rem;
     font-weight: 700;
-    line-height: 1.15;
+    color: #f8fafc;
 }
 
-.gemini-badge {
+.mobile-pill {
     font-size: 0.7rem;
-    padding: 3px 9px;
+    padding: 4px 10px;
     border-radius: 999px;
-    background: rgba(66, 133, 244, 0.16);
-    color: #60a5fa;
+    background: rgba(96, 165, 250, 0.16);
+    color: #93c5fd;
     font-weight: 600;
 }
 
-.gemini-hero {
-    padding: 1.4rem 0.25rem 0.75rem 0.25rem;
+/* Drawer / Sidebar styling for phones */
+section[data-testid="stSidebar"] {
+    width: 86vw !important;
+    max-width: 350px !important;
+    background: #0f172a !important;
+    border-right: 1px solid var(--border-soft) !important;
+    z-index: 999999 !important;
+}
+
+/* Hero Greeting */
+.app-hero {
+    padding: 2.2rem 0.5rem 1.2rem 0.5rem;
     text-align: center;
 }
 
-.gemini-hello {
-    font-size: 1.65rem;
-    font-weight: 700;
+.app-hero-title {
+    font-size: 1.75rem;
+    font-weight: 800;
     line-height: 1.25;
-    background: linear-gradient(90deg, #4285F4 0%, #9B72CB 52%, #D96570 100%);
+    background: linear-gradient(90deg, #60a5fa 0%, #c084fc 55%, #f472b6 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    margin-bottom: 0.25rem;
+    margin-bottom: 0.35rem;
 }
 
-.gemini-sub {
+.app-hero-sub {
     font-size: 0.9rem;
-    opacity: 0.78;
+    color: rgba(226, 232, 240, 0.72);
 }
 
+/* Chat Bubbles */
+div[data-testid="stChatMessage"] {
+    border-radius: 20px !important;
+    padding: 0.85rem 1rem !important;
+    margin-bottom: 0.7rem !important;
+    background: var(--card-bg) !important;
+    border: 1px solid var(--border-soft) !important;
+}
+
+/* Buttons */
 div.stButton > button, div.stDownloadButton > button {
     border-radius: 16px !important;
     min-height: 44px !important;
-    padding: 0.5rem 0.85rem !important;
-    font-size: 0.88rem !important;
     font-weight: 600 !important;
+    border: 1px solid var(--border-soft) !important;
 }
 
-div[data-testid="stChatMessage"] {
-    border-radius: 20px !important;
-    padding: 0.8rem 0.95rem !important;
-    margin-bottom: 0.65rem !important;
-    border: 1px solid rgba(130, 140, 160, 0.16);
+/* Bottom Chat Dock */
+div[data-testid="stBottom"] > div {
+    background: rgba(11, 16, 32, 0.92) !important;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    padding-bottom: var(--sab) !important;
 }
 
 div[data-testid="stChatInput"] {
     border-radius: 26px !important;
-    margin-bottom: calc(6px + var(--sab)) !important;
     border: 1.5px solid rgba(155, 114, 203, 0.5) !important;
 }
 
@@ -205,6 +256,47 @@ div[data-testid="stChatInput"] textarea {
 </style>
 """,
     unsafe_allow_html=True,
+)
+
+# Inject PWA manifest & bridge fixed menu button to Streamlit's sidebar toggle
+components.html(
+    f"""
+    <script>
+    (function() {{
+        try {{
+            const doc = window.parent.document;
+            if (!doc.querySelector('link[rel="manifest"]')) {{
+                const link = doc.createElement('link');
+                link.rel = 'manifest';
+                link.href = 'data:application/manifest+json;base64,{_manifest_b64}';
+                doc.head.appendChild(link);
+            }}
+            const metaTheme = doc.querySelector('meta[name="theme-color"]') || doc.createElement('meta');
+            metaTheme.name = 'theme-color';
+            metaTheme.content = '#0b1020';
+            doc.head.appendChild(metaTheme);
+
+            const bindBtn = () => {{
+                const btn = doc.getElementById('piriven-menu-btn');
+                if (!btn || btn.dataset.bound) return;
+                btn.dataset.bound = '1';
+                btn.addEventListener('click', () => {{
+                    const toggle =
+                        doc.querySelector('[data-testid="stSidebarCollapsedControl"] button') ||
+                        doc.querySelector('[data-testid="collapsedControl"] button') ||
+                        doc.querySelector('button[data-testid="stBaseButton-header"]') ||
+                        doc.querySelector('[data-testid="stSidebar"] button[kind="header"]');
+                    if (toggle) toggle.click();
+                }});
+            }};
+            bindBtn();
+            const obs = new MutationObserver(bindBtn);
+            obs.observe(doc.body, {{ childList: true, subtree: true }});
+        }} catch (e) {{}}
+    }})();
+    </script>
+    """,
+    height=0,
 )
 
 for k in ["k_docs", "k_prog", "k_tbl", "k_img", "k_vid"]:
@@ -1453,7 +1545,7 @@ if "pending_report" not in st.session_state:
 
 def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str = "audio/wav", attached_files=None):
     if not api_key:
-        st.warning("ඉහළ වම් Menu (☰) විවෘත කර Gemini API Key එක ඇතුළත් කරන්න.")
+        st.warning("ඉහළ වම් ☰ බොත්තම ඔබා Gemini API Key එක ඇතුළත් කරන්න.")
         return
 
     if user_text and st.session_state.get("pending_report") and is_affirmative_pdf_reply(user_text):
@@ -1555,38 +1647,40 @@ def handle_turn(user_text: str = "", audio_bytes: bytes = None, audio_mime: str 
 
 
 # ==========================================
-# Main Screen: Chat Only
+# Fixed Mobile App Bar (Chat Only Main Screen)
 # ==========================================
+status_pill = "AI Ready" if api_key else "Setup"
 st.markdown(
-"""
-<div class="gemini-appbar">
-    <div class="gemini-brand">
-        <div class="gemini-spark">✦</div>
-        <div>
-            <div class="gemini-name">පිරිවෙන් AI</div>
+    f"""
+    <div class="mobile-topbar">
+        <div class="mobile-topbar-left">
+            <button id="piriven-menu-btn" class="mobile-menu-btn" type="button" aria-label="Menu">☰</button>
+            <div class="mobile-title-wrap">
+                <div class="mobile-spark">✦</div>
+                <div class="mobile-title">පිරිවෙන් AI</div>
+            </div>
         </div>
+        <div class="mobile-pill">{status_pill}</div>
     </div>
-    <div class="gemini-badge">Gemini Assistant</div>
-</div>
-""",
+    """,
     unsafe_allow_html=True,
 )
 
 if not st.session_state.messages:
     st.markdown(
-"""
-<div class="gemini-hero">
-    <div class="gemini-hello">ආයුබෝවන්, මම සූදානම්</div>
-    <div class="gemini-sub">පහළ තීරුවෙන් අසන්න (ෆයිල් බැලීමට හෝ එකතු කිරීමට ඉහළ වම් Menu ☰ ඔබන්න)</div>
-</div>
-""",
+        """
+        <div class="app-hero">
+            <div class="app-hero-title">ආයුබෝවන්</div>
+            <div class="app-hero-sub">පහළ තීරුවෙන් අසන්න • ෆයිල් සහ සැකසුම් සඳහා ☰ ඔබන්න</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 
 for idx, item in enumerate(st.session_state.messages):
     with st.chat_message("user", avatar="👤"):
         st.write(item["q"])
-    with st.chat_message("assistant", avatar="🤖"):
+    with st.chat_message("assistant", avatar="✦"):
         st.write(item["a"])
 
         if item.get("generated_pdf") and item["generated_pdf"].get("bytes"):
@@ -1661,13 +1755,13 @@ for idx, item in enumerate(st.session_state.messages):
                 pass
 
 if st.session_state.messages:
-    if st.button("✦ නව සංවාදයක් (New Chat)", use_container_width=True):
+    if st.button("✦ නව සංවාදයක්", use_container_width=True):
         st.session_state.messages = []
         st.session_state.pending_report = None
         st.rerun()
 
 chat_submission = st.chat_input(
-    "✦ පිරිවෙන් AI වෙතින් අසන්න...",
+    "පිරිවෙන් AI වෙතින් අසන්න...",
     accept_file="multiple",
     file_type=["png", "jpg", "jpeg", "webp", "pdf"],
     accept_audio=True,
