@@ -1,7 +1,3 @@
-ඔබ ඉල්ලූ පරිදි කේතය සකස් කර ඇත:
- * ප්‍රධාන ස්ක්‍රීන් එකේ (Dashboard) සංවාදය පමණයි: API Key, File Uploader, Metrics (Sheets, පේළි, PDF/Img, Videos) සහ Quick buttons ඉවත් කර, සංවාදය (st.chat_message) සහ පහළ st.chat_input පමණක් තබා ඇත.
- * පැත්තේ Menu (Sidebar) තුළ පමණක්: දත්ත ඇතුළත් කිරීමේ සියලුම පාලන (render_data_controls) සහ ඇතුළත් කළ ගොනු ලැයිස්තුව ඊතලයකින් (Expander ▸) අවශ්‍ය වෙලාවට පමණක් දිස්වන ලෙස සකසා ඇත.
- * ස්ථිර ගබඩාව (Persistence): threading.Lock සහ atomic JSON ලිවීම මඟින් දත්ත ඇතුළත් කළ පසු stored_data/registry.json සහ අදාළ ෆෝල්ඩර තුළ ආරක්ෂිතව ගබඩා වේ.
 import io
 import os
 import re
@@ -1691,4 +1687,3 @@ if chat_submission:
             sub_mime = getattr(audio_obj, "type", None) or "audio/wav"
     handle_turn(user_text=sub_text, audio_bytes=sub_audio, audio_mime=sub_mime, attached_files=sub_files)
     st.rerun()
-
