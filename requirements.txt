@@ -8,3 +8,5 @@ edge-tts
 google-genai
 reportlab
 supabase
+openpyxl
+
