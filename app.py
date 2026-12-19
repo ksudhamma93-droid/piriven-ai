@@ -1,19 +1,22 @@
-"""
-📚 පිරිවෙන් කාර්යාල සහයක - AI Tool (FULLY FIXED)
-═══════════════════════════════════════════════════════════════
-Fixes:
-  ✅ Gemini 3.5-flash + auto-fallback to other models
-  ✅ speak_button() — removed invalid `key` parameter
-  ✅ All speak_button calls fixed
 
-Deploy: GitHub → Streamlit Cloud
-Local:  pip install -r requirements.txt && streamlit run app.py
+"""
+📚 පිරිවෙන් කාර්යාල සහයක - AI Tool (with Data Import)
+═══════════════════════════════════════════════════════════════
+Features:
+  ✅ CSV / Excel import (bulk)
+  ✅ Google Sheets import (public URL)
+  ✅ PDF text extraction
+  ✅ Gemini 3.5-flash + auto-fallback
+  ✅ Sinhala voice in/out
+  ✅ OCR for images
 ═══════════════════════════════════════════════════════════════
 """
 import streamlit as st
 import streamlit.components.v1 as components
-import sqlite3, json, io
+import sqlite3, json, io, re
 from datetime import datetime
+import pandas as pd
+import requests
 
 # ═══════════════════════════════════════════════
 # PAGE CONFIG
@@ -26,7 +29,7 @@ st.set_page_config(
 )
 
 # ═══════════════════════════════════════════════
-# CSS + Sinhala Font
+# CSS
 # ═══════════════════════════════════════════════
 st.markdown("""
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;700&display=swap" rel="stylesheet">
@@ -39,11 +42,6 @@ st.markdown("""
         background: linear-gradient(180deg, #111827 0%, #1e293b 100%);
     }
     section[data-testid="stSidebar"] * { color: #e5e7eb !important; }
-    .main-title {
-        background: linear-gradient(90deg, #2563eb, #7c3aed);
-        -webkit-background-clip: text; background-clip: text;
-        -webkit-text-fill-color: transparent; font-weight: 700;
-    }
     .stChatMessage[data-testid="stChatMessage"] {
         background: white; border-radius: 12px;
         padding: 12px 16px; border: 1px solid #e5e7eb;
@@ -105,9 +103,6 @@ def set_setting(key, value):
 
 init_db()
 
-# ═══════════════════════════════════════════════
-# DATA HELPERS
-# ═══════════════════════════════════════════════
 def fetch_all(table):
     c = db()
     rows = [dict(r) for r in c.execute(f'SELECT * FROM {table} ORDER BY id DESC').fetchall()]
@@ -124,10 +119,41 @@ def all_data():
     }
 
 # ═══════════════════════════════════════════════
-# AI - Gemini (with auto-fallback across models)
+# TABLE SCHEMAS (for import mapping)
+# ═══════════════════════════════════════════════
+TABLE_SCHEMAS = {
+    'students': {
+        'columns': ['student_id', 'name', 'class_name', 'phone', 'discipline'],
+        'labels': {'student_id': 'ශිෂ්‍ය අංකය', 'name': 'නම *', 'class_name': 'පන්තිය',
+                   'phone': 'දුරකථන', 'discipline': 'විනය'},
+        'required': ['name'],
+        'display': '🎓 ශිෂ්‍යයන්'
+    },
+    'exams': {
+        'columns': ['exam_name', 'student_name', 'subject', 'marks', 'exam_date'],
+        'labels': {'exam_name': 'විභාගය', 'student_name': 'ශිෂ්‍යයා *', 'subject': 'විෂය',
+                   'marks': 'ලකුණු', 'exam_date': 'දිනය'},
+        'required': ['student_name'],
+        'display': '📊 විභාග'
+    },
+    'projects': {
+        'columns': ['title', 'project_date', 'description'],
+        'labels': {'title': 'මාතෘකාව *', 'project_date': 'දිනය', 'description': 'විස්තරය'},
+        'required': ['title'],
+        'display': '📁 ව්‍යාපෘති'
+    },
+    'letters': {
+        'columns': ['ref_no', 'title', 'body'],
+        'labels': {'ref_no': 'යොමුව', 'title': 'මාතෘකාව *', 'body': 'අන්තර්ගතය'},
+        'required': ['title'],
+        'display': '✉️ ලිපි'
+    }
+}
+
+# ═══════════════════════════════════════════════
+# AI - Gemini
 # ═══════════════════════════════════════════════
 def ask_gemini(question, data, key):
-    import requests
     prompt = f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක්.
 පහත දත්ත පදනම් කරගෙන ප්‍රශ්නයට සවිස්තරාත්මක සිංහල පිළිතුරක් දෙන්න.
 දත්ත වල නොමැති දේ ගැන අහස් නොකියන්න — "දත්ත වල නොමැත" කියන්න.
@@ -189,7 +215,7 @@ def simple_answer(q, data):
     return '\n'.join(lines)
 
 # ═══════════════════════════════════════════════
-# VOICE - TTS via browser (FIXED: no key param)
+# VOICE TTS
 # ═══════════════════════════════════════════════
 def speak_button(text):
     safe = (text or '').replace('\\', '\\\\').replace('`', "'").replace('\n', ' ')[:500]
@@ -205,18 +231,15 @@ def speak_button(text):
         if ('speechSynthesis' in window) {{
             window.speechSynthesis.cancel();
             const u = new SpeechSynthesisUtterance(`{safe}`);
-            u.lang = 'si-LK';
-            u.rate = 1;
+            u.lang = 'si-LK'; u.rate = 1;
             window.speechSynthesis.speak(u);
-        }} else {{
-            alert('මේ browser එකේ හඬ නොමැත');
-        }}
+        }} else alert('හඬ නොමැත');
     }}
     </script>
     """, height=50)
 
 # ═══════════════════════════════════════════════
-# VOICE INPUT - audio transcription
+# VOICE INPUT
 # ═══════════════════════════════════════════════
 def transcribe_audio(audio_bytes):
     try:
@@ -239,10 +262,116 @@ def ocr_image(file):
         img = Image.open(file)
         return pytesseract.image_to_string(img, lang='sin+eng').strip()
     except Exception as e:
-        return f"❌ OCR දෝෂය: {e}\n(පද්ධතියේ Tesseract install කරන්න)"
+        return f"❌ OCR දෝෂය: {e}"
 
 # ═══════════════════════════════════════════════
-# HTML REPORT DOWNLOAD
+# IMPORT HELPERS
+# ═══════════════════════════════════════════════
+def auto_map_columns(df_columns, table):
+    mapping = {}
+    schema = TABLE_SCHEMAS[table]
+    for target in schema['columns']:
+        if target in df_columns:
+            mapping[target] = target
+            continue
+        for col in df_columns:
+            if str(col).lower().replace(' ', '_').replace('(', '').replace(')', '') == target:
+                mapping[target] = col
+                break
+    return mapping
+
+def extract_google_sheet_id(url):
+    m = re.search(r'/spreadsheets/d/([a-zA-Z0-9-_]+)', url)
+    sheet_id = m.group(1) if m else None
+    gid_m = re.search(r'[#&]gid=(\d+)', url)
+    gid = gid_m.group(1) if gid_m else '0'
+    return sheet_id, gid
+
+def fetch_google_sheet_csv(url):
+    sheet_id, gid = extract_google_sheet_id(url)
+    if not sheet_id:
+        return None, "Google Sheet URL එකෙන් sheet ID හමු නොවීය"
+    csv_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}"
+    try:
+        r = requests.get(csv_url, timeout=30)
+        if r.status_code != 200:
+            return None, f"HTTP {r.status_code} — Sheet එක public ද කියලා check කරන්න"
+        return r.text, None
+    except Exception as e:
+        return None, str(e)
+
+def import_dataframe(df, table, mapping):
+    schema = TABLE_SCHEMAS[table]
+    for req in schema['required']:
+        if not mapping.get(req):
+            return 0, [f"අවශ්‍ය තීරුව සම්බන්ධ නොකළා: {req}"]
+
+    c = db()
+    now = datetime.now().isoformat()
+    inserted = 0
+    errors = []
+
+    for idx, row in df.iterrows():
+        try:
+            values = {}
+            for target in schema['columns']:
+                src = mapping.get(target)
+                val = row[src] if src and src in df.columns else ''
+                if pd.isna(val):
+                    val = ''
+                values[target] = val
+
+            if table == 'students':
+                c.execute("""INSERT INTO students
+                    (student_id, name, class_name, phone, discipline, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)""",
+                    (str(values['student_id']), str(values['name']),
+                     str(values['class_name']), str(values['phone']),
+                     str(values['discipline']), now))
+            elif table == 'exams':
+                try:
+                    marks = float(values['marks']) if values['marks'] != '' else 0
+                except:
+                    marks = 0
+                c.execute("""INSERT INTO exams
+                    (exam_name, student_name, subject, marks, exam_date, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)""",
+                    (str(values['exam_name']), str(values['student_name']),
+                     str(values['subject']), marks,
+                     str(values['exam_date']), now))
+            elif table == 'projects':
+                c.execute("""INSERT INTO projects
+                    (title, project_date, description, created_at)
+                    VALUES (?, ?, ?, ?)""",
+                    (str(values['title']), str(values['project_date']),
+                     str(values['description']), now))
+            elif table == 'letters':
+                c.execute("""INSERT INTO letters
+                    (ref_no, title, body, created_at)
+                    VALUES (?, ?, ?, ?)""",
+                    (str(values['ref_no']), str(values['title']),
+                     str(values['body']), now))
+            inserted += 1
+        except Exception as e:
+            errors.append(f"Row {idx+2}: {str(e)}")
+
+    c.commit(); c.close()
+    return inserted, errors
+
+def extract_pdf_text(file):
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(file)
+        pages = []
+        for i, page in enumerate(reader.pages):
+            text = page.extract_text() or ''
+            pages.append(f"--- Page {i+1} ---\n{text}")
+        return '\n\n'.join(pages), None
+    except Exception as e:
+        return None, str(e)
+
+# ═══════════════════════════════════════════════
+# REPORT DOWNLOAD
 # ═══════════════════════════════════════════════
 def download_report_button(title, content_html, key):
     full = f"""<!DOCTYPE html>
@@ -253,23 +382,19 @@ body{{font-family:'Noto Sans Sinhala',sans-serif;padding:24px;max-width:900px;ma
 h1{{color:#2563eb;}} table{{width:100%;border-collapse:collapse;margin:16px 0;}}
 th,td{{padding:8px 12px;border:1px solid #e5e7eb;text-align:left;font-size:13px;}}
 th{{background:#f3f4f6;font-weight:600;}}
-.footer{{margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb;
-font-size:12px;color:#6b7280;}}
+.footer{{margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;}}
 @media print{{body{{padding:0;}}}}
 </style></head>
 <body>{content_html}
-<div class="footer">* PDF එකක් විදියට save කරන්න: <b>Ctrl+P (හෝ Cmd+P) → Save as PDF</b></div>
+<div class="footer">* PDF එකක් විදියට save කරන්න: <b>Ctrl+P → Save as PDF</b></div>
 </body></html>"""
     st.download_button(
         "📄 වාර්තාව ඩවුන්ලෝඩ් (HTML → PDF)",
-        data=full,
-        file_name=f"{title}.html",
-        mime="text/html",
-        key=key
+        data=full, file_name=f"{title}.html", mime="text/html", key=key
     )
 
 # ═══════════════════════════════════════════════
-# SIDEBAR MENU
+# SIDEBAR
 # ═══════════════════════════════════════════════
 with st.sidebar:
     st.markdown("# 📚 පිරිවෙන්")
@@ -278,7 +403,8 @@ with st.sidebar:
     page = st.radio(
         "මෙනුව",
         ["🤖 AI චැට්", "🎓 ශිෂ්‍ය තොරතුරු", "📊 විභාග",
-         "📁 ව්‍යාපෘති", "✉️ ලිපි", "🖼️ මාධ්‍ය / ස්කෑන්", "⚙️ සැකසුම්"],
+         "📁 ව්‍යාපෘති", "✉️ ලිපි", "🖼️ මාධ්‍ය / ස්කෑන්",
+         "📥 දත්ත ඇතුළත් කිරීම", "⚙️ සැකසුම්"],
         label_visibility="collapsed"
     )
     st.markdown("---")
@@ -303,15 +429,13 @@ if page == "🤖 AI චැට්":
             "content": "👋 ආයුබෝවන්! මම පිරිවෙන් කාර්යාල සහයකයා.\n\n"
                        "ශිෂ්‍යයන්, විභාග, ව්‍යාපෘති, ලිපි ගැන ඕනෑම දෙයක් අහන්න.\n\n"
                        "📌 පැති තීරුවේ මෙනුවෙන් දත්ත ඇතුළත් කරන්න.\n"
-                       "🎤 පහළින් හඬින් අහන්නත් පුළුවන්."
+                       "📥 Google Sheets, CSV, PDF වලින් bulk import කරන්නත් පුළුවන්."
         }]
 
-    # Chat history
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
-    # Voice input expander
     with st.expander("🎤 හඬින් අසන්න"):
         audio = None
         if hasattr(st, "audio_input"):
@@ -346,7 +470,6 @@ if page == "🤖 AI චැට්":
                         speak_button(ans)
                     st.rerun()
 
-    # Text input
     prompt = st.chat_input("ප්‍රශ්නයක් අසන්න...")
 
     if prompt:
@@ -387,7 +510,7 @@ elif page == "🎓 ශිෂ්‍ය තොරතුරු":
             c1, c2 = st.columns(2)
             cls = c1.text_input("පන්තිය", placeholder="10")
             phone = c2.text_input("දුරකථන", placeholder="0771234567")
-            disc = st.text_input("විනය තත්ත්වය", placeholder="හොඳයි / ප්‍රමාද වීම")
+            disc = st.text_input("විනය තත්ත්වය", placeholder="හොඳයි")
             if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
                 if not name:
                     st.error("නම අවශ්‍යයි")
@@ -404,7 +527,6 @@ elif page == "🎓 ශිෂ්‍ය තොරතුරු":
     students = fetch_all('students')
     if students:
         st.markdown(f"### 📋 ශිෂ්‍යයන් {len(students)} දෙනෙක්")
-        import pandas as pd
         df = pd.DataFrame(students)
         df_view = df[['student_id', 'name', 'class_name', 'phone', 'discipline']].copy()
         df_view.columns = ['අංකය', 'නම', 'පන්තිය', 'දුරකථන', 'විනය']
@@ -430,7 +552,7 @@ elif page == "🎓 ශිෂ්‍ය තොරතුරු":
         <th>දුරකථන</th><th>විනය</th></tr></thead><tbody>{rows_html}</tbody></table>"""
         download_report_button("students-report", content, key="dl_students")
     else:
-        st.info("ශිෂ්‍යයන් නොමැත.")
+        st.info("ශිෂ්‍යයන් නොමැත. 📥 දත්ත ඇතුළත් කිරීම මෙනුවෙන් bulk import කරන්න.")
 
 # ═══════════════════════════════════════════════
 # PAGE 3 — EXAMS
@@ -441,7 +563,7 @@ elif page == "📊 විභාග":
     with st.expander("➕ නව ප්‍රතිඵලයක් එකතු කරන්න", expanded=False):
         with st.form("add_exam"):
             c1, c2 = st.columns(2)
-            ename = c1.text_input("විභාගය", placeholder="1 වාරය / මාසික පරීක්ෂණය")
+            ename = c1.text_input("විභාගය", placeholder="1 වාරය")
             sname = c2.text_input("ශිෂ්‍යයා *")
             c1, c2 = st.columns(2)
             subj = c1.text_input("විෂය", placeholder="ගණිතය")
@@ -462,7 +584,6 @@ elif page == "📊 විභාග":
 
     exams = fetch_all('exams')
     if exams:
-        import pandas as pd
         import plotly.express as px
         df = pd.DataFrame(exams)
 
@@ -518,7 +639,7 @@ elif page == "📊 විභාග":
         <th>ලකුණු</th><th>තත්ත්වය</th></tr></thead><tbody>{rows}</tbody></table>"""
         download_report_button("exams-report", content, key="dl_exams")
     else:
-        st.info("ප්‍රතිඵල නොමැත.")
+        st.info("ප්‍රතිඵල නොමැත. 📥 Import මෙනුවෙන් bulk import කරන්න.")
 
 # ═══════════════════════════════════════════════
 # PAGE 4 — PROJECTS
@@ -594,7 +715,7 @@ elif page == "✉️ ලිපි":
 # ═══════════════════════════════════════════════
 elif page == "🖼️ මාධ්‍ය / ස්කෑන්":
     st.markdown("# 🖼️ මාධ්‍ය / ස්කෑන්")
-    st.caption("පින්තූරයක් upload කරලා OCR කරලා දත්ත ගබඩාවට එකතු කරන්න. AI ට ඒ ගැන අහන්න පුළුවන්.")
+    st.caption("පින්තූරයක් upload කරලා OCR කරලා දත්ත ගබඩාවට එකතු කරන්න.")
 
     uploaded = st.file_uploader("📸 පින්තූරය තෝරන්න", type=['png', 'jpg', 'jpeg'])
     if uploaded:
@@ -609,7 +730,7 @@ elif page == "🖼️ මාධ්‍ය / ස්කෑන්":
                     VALUES (?, ?, ?, ?)""",
                     (uploaded.name, uploaded.type, text, datetime.now().isoformat()))
                 c.commit(); c.close()
-                st.success("✅ එකතු විය — දැන් AI ට මේ ගැන අහන්න පුළුවන්")
+                st.success("✅ එකතු විය")
                 st.rerun()
 
     st.markdown("---")
@@ -628,7 +749,182 @@ elif page == "🖼️ මාධ්‍ය / ස්කෑන්":
         st.info("මාධ්‍ය නොමැත.")
 
 # ═══════════════════════════════════════════════
-# PAGE 7 — SETTINGS
+# PAGE 7 — DATA IMPORT (NEW!)
+# ═══════════════════════════════════════════════
+elif page == "📥 දත්ත ඇතුළත් කිරීම":
+    st.markdown("# 📥 දත්ත ඇතුළත් කිරීම")
+    st.caption("CSV, Excel, Google Sheets, PDF වලින් දත්ත bulk ලෙස ඇතුළත් කරන්න")
+
+    source = st.radio(
+        "මූලාශ්‍රය",
+        ["📄 CSV / Excel ෆයිල්", "🔗 Google Sheets URL", "📕 PDF ෆයිල්"],
+        horizontal=True, key="import_source"
+    )
+
+    st.markdown("---")
+
+    # ═════════ CSV / Excel ═════════
+    if source == "📄 CSV / Excel ෆයිල්":
+        file = st.file_uploader("CSV හෝ Excel ෆයිල් තෝරන්න",
+            type=['csv', 'xlsx', 'xls'], key="csv_upload")
+
+        if file:
+            try:
+                if file.name.lower().endswith('.csv'):
+                    df = None
+                    for enc in ['utf-8', 'utf-8-sig', 'latin-1', 'cp1252']:
+                        try:
+                            file.seek(0)
+                            df = pd.read_csv(file, encoding=enc)
+                            break
+                        except:
+                            continue
+                    if df is None:
+                        df = pd.read_csv(file)
+                else:
+                    df = pd.read_excel(file)
+
+                st.success(f"✅ ෆයිල් කියවා ගත්තා — **{len(df)}** පේළි, **{len(df.columns)}** තීරු")
+
+                st.markdown("### 👀 පෙරදසුන (පළමු 10 පේළි)")
+                st.dataframe(df.head(10), use_container_width=True)
+
+                st.markdown("### 🎯 කුමන ගබඩාවටද?")
+                table = st.selectbox("Table එක තෝරන්න",
+                    ['students', 'exams', 'projects', 'letters'],
+                    format_func=lambda x: TABLE_SCHEMAS[x]['display'],
+                    key="csv_table")
+
+                st.markdown("### 🔗 තීරු සම්බන්ධ කිරීම")
+                st.caption("ඔයාගේ ෆයිල් එකේ තීරු මේ ගබඩාවේ තීරු වලට ගැලපෙන්න. Auto-detect කරලා තියෙනවා.")
+                schema = TABLE_SCHEMAS[table]
+                auto_map = auto_map_columns(df.columns.tolist(), table)
+                mapping = {}
+
+                for target in schema['columns']:
+                    options = ['(හිස්)'] + df.columns.tolist()
+                    default_idx = 0
+                    if auto_map.get(target) and auto_map[target] in options:
+                        default_idx = options.index(auto_map[target])
+
+                    col1, col2 = st.columns([1, 2])
+                    col1.markdown(f"**{schema['labels'][target]}**")
+                    selected = col2.selectbox(target, options, index=default_idx,
+                        key=f"map_{table}_{target}_{file.name}",
+                        label_visibility="collapsed")
+                    mapping[target] = None if selected == '(හිස්)' else selected
+
+                if st.button("📥 දත්ත ඇතුළත් කරන්න", type="primary", key="csv_import_btn"):
+                    with st.spinner("⏳ Import කරමින්..."):
+                        count, errors = import_dataframe(df, table, mapping)
+                    if count:
+                        st.success(f"✅ **{count}** පේළි සාර්ථකව ඇතුළත් විය!")
+                        st.balloons()
+                    if errors:
+                        st.warning(f"⚠️ **{len(errors)}** දෝෂ:")
+                        for err in errors[:5]:
+                            st.text(err)
+            except Exception as e:
+                st.error(f"❌ ෆයිල් කියවීමේ දෝෂය: {e}")
+
+    # ═════════ Google Sheets ═════════
+    elif source == "🔗 Google Sheets URL":
+        st.info("""
+        **⚠️ වැදගත්:** Sheet එක **"Anyone with the link"** ලෙස share කරලා තියෙන්න ඕනේ.
+
+        Sheet → **Share** → **General access** → **Anyone with the link** → **Viewer** → **Done**
+
+        ඊට පස්සේ URL එක මෙතන paste කරන්න.
+        """)
+
+        url = st.text_input("Google Sheets URL එක paste කරන්න",
+            placeholder="https://docs.google.com/spreadsheets/d/1ABC.../edit#gid=0")
+
+        if url and st.button("📥 Sheet එක ලබාගන්න", key="gs_fetch"):
+            with st.spinner("⏳ Sheet එක ලබාගනිමින්..."):
+                csv_text, err = fetch_google_sheet_csv(url)
+
+            if err:
+                st.error(f"❌ {err}")
+            else:
+                try:
+                    df = pd.read_csv(io.StringIO(csv_text))
+                    st.session_state['gs_df'] = df
+                    st.success(f"✅ **{len(df)}** පේළි, **{len(df.columns)}** තීරු ලැබුණා")
+                except Exception as e:
+                    st.error(f"❌ CSV parse error: {e}")
+
+        if 'gs_df' in st.session_state:
+            df = st.session_state['gs_df']
+            st.markdown("### 👀 පෙරදසුන")
+            st.dataframe(df.head(10), use_container_width=True)
+
+            table = st.selectbox("Table එක තෝරන්න",
+                ['students', 'exams', 'projects', 'letters'],
+                format_func=lambda x: TABLE_SCHEMAS[x]['display'],
+                key="gs_table")
+
+            st.markdown("### 🔗 තීරු සම්බන්ධ කිරීම")
+            schema = TABLE_SCHEMAS[table]
+            auto_map = auto_map_columns(df.columns.tolist(), table)
+            mapping = {}
+
+            for target in schema['columns']:
+                options = ['(හිස්)'] + df.columns.tolist()
+                default_idx = 0
+                if auto_map.get(target) and auto_map[target] in options:
+                    default_idx = options.index(auto_map[target])
+
+                col1, col2 = st.columns([1, 2])
+                col1.markdown(f"**{schema['labels'][target]}**")
+                selected = col2.selectbox(target, options, index=default_idx,
+                    key=f"gs_map_{table}_{target}",
+                    label_visibility="collapsed")
+                mapping[target] = None if selected == '(හිස්)' else selected
+
+            if st.button("📥 දත්ත ඇතුළත් කරන්න", type="primary", key="gs_import_btn"):
+                with st.spinner("⏳ Import කරමින්..."):
+                    count, errors = import_dataframe(df, table, mapping)
+                if count:
+                    st.success(f"✅ **{count}** පේළි ඇතුළත් විය!")
+                    st.balloons()
+                if errors:
+                    st.warning(f"⚠️ **{len(errors)}** දෝෂ")
+                    for err in errors[:5]:
+                        st.text(err)
+
+    # ═════════ PDF ═════════
+    elif source == "📕 PDF ෆයිල්":
+        st.markdown("""
+        PDF ෆයිල් එකකින් පෙළ උපුටාගෙන **මාධ්‍ය ගබඩාවට** එකතු කරයි.
+
+        ඊට පස්සේ **AI චැට්** එකෙන් ඒ ගැන ප්‍රශ්න අහන්න පුළුවන්.
+        """)
+
+        file = st.file_uploader("PDF ෆයිල් තෝරන්න", type=['pdf'], key="pdf_upload")
+
+        if file and st.button("📖 PDF පෙළ උපුටා ගන්න", key="pdf_extract"):
+            with st.spinner("⏳ PDF කියවමින්..."):
+                text, err = extract_pdf_text(file)
+
+            if err:
+                st.error(f"❌ {err}")
+            else:
+                st.success(f"✅ පෙළ උපුටා ගත්තා ({len(text):,} අකුරු)")
+                st.text_area("පෙරදසුන (පළමු 2000 අකුරු)", text[:2000], height=200, disabled=True)
+
+                if st.button("💾 මාධ්‍ය ගබඩාවට එකතු කරන්න", type="primary", key="pdf_save"):
+                    c = db()
+                    c.execute("""INSERT INTO media
+                        (filename, file_type, text_content, created_at)
+                        VALUES (?, ?, ?, ?)""",
+                        (file.name, 'application/pdf', text, datetime.now().isoformat()))
+                    c.commit(); c.close()
+                    st.success("✅ එකතු විය! දැන් AI ට මේ ගැන අහන්න පුළුවන්")
+                    st.balloons()
+
+# ═══════════════════════════════════════════════
+# PAGE 8 — SETTINGS
 # ═══════════════════════════════════════════════
 elif page == "⚙️ සැකසුම්":
     st.markdown("# ⚙️ සැකසුම්")
@@ -653,14 +949,28 @@ elif page == "⚙️ සැකසුම්":
     - `gemini-3.5-flash-lite`
     - `gemini-1.5-flash`
 
-    එකක් fail වුණොත් ඉබේම ඊළඟ එක try කරයි.
+    ---
+    **📥 Data Import:**
+    - **CSV / Excel** — Upload කරලා import
+    - **Google Sheets** — Sheet එක "Anyone with link" share කරන්න
+    - **PDF** — පෙළ උපුටාගෙන මාධ්‍ය ගබඩාවට
+
+    **📌 CSV/Excel නිර්දේශිත තීරු නම්:**
+
+    **ශිෂ්‍යයන්:** `student_id, name, class_name, phone, discipline`
+
+    **විභාග:** `exam_name, student_name, subject, marks, exam_date`
+
+    **ව්‍යාපෘති:** `title, project_date, description`
+
+    **ලිපි:** `ref_no, title, body`
 
     ---
     **හඬ (Voice):**
     - 🔊 TTS: Browser එකේම වැඩ කරයි
-    - 🎤 හඬ ආදානය: `SpeechRecognition` package එක අවශ්‍ය
+    - 🎤 හඬ ආදානය: `SpeechRecognition` package
 
     **OCR:**
-    - පද්ධතියේ `tesseract-ocr` + `tesseract-ocr-sin` install කරන්න
-    - Streamlit Cloud: `packages.txt` ෆයිල් එකට එකතු කරන්න
+    - `tesseract-ocr` + `tesseract-ocr-sin` install කරන්න
+    - Streamlit Cloud: `packages.txt` වලට එකතු කරන්න
     """)
