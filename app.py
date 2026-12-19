@@ -1,10 +1,14 @@
 """
-📚 පිරිවෙන් කාර්යාල සහයක - UNLIMITED EDITION
+📚 පිරිවෙන් කාර්යාල සහයක - COMPLETE EDITION
 ════════════════════════════════════════════════════════════════════
-✅ NO LIMITS — All data sent to AI (not just samples)
-✅ Auto-multipass — when data > 3.5M chars, split and process
-✅ Full PDF text, full dataset rows, full structured tables
-✅ Toggle: Full mode (no limits) vs Smart mode (fast)
+✅ PDF: PyMuPDF + pdfplumber + Tesseract OCR (3-layer)
+✅ Re-extract UI for old PDFs
+✅ Quality metrics (Sinhala/English char count)
+✅ Unlimited AI mode + auto-multipass
+✅ Smart mode (fast keyword search)
+✅ All data as-is storage
+✅ Gemini 3.5-flash + auto-fallback
+✅ Sinhala voice in/out
 ════════════════════════════════════════════════════════════════════
 """
 import streamlit as st
@@ -23,7 +27,7 @@ FONT_URLS = [
     'https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
     'https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
 ]
-MAX_PROMPT_CHARS = 3_500_000  # Gemini 1M token limit (safe margin)
+MAX_PROMPT_CHARS = 3_500_000
 MAX_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash',
               'gemini-3.5-flash-lite', 'gemini-1.5-flash']
 
@@ -179,7 +183,6 @@ def _dataset_rows_cached(ds_id):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def _dataset_raw_json(ds_id):
-    """Return raw JSON string (already serialized) — no re-parsing"""
     c = db()
     r = c.execute('SELECT data FROM datasets WHERE id=?', (ds_id,)).fetchone()
     c.close()
@@ -280,7 +283,6 @@ def _get_ids_key():
     try:
         ids = [str(r['id']) for r in c.execute('SELECT id FROM datasets ORDER BY id').fetchall()]
         last_media = c.execute('SELECT MAX(id) as m FROM media').fetchone()['m'] or 0
-        # include structured table counts for cache invalidation
         counts = []
         for t in ['students','exams','projects','letters']:
             try: counts.append(str(c.execute(f'SELECT COUNT(*) as n FROM {t}').fetchone()['n']))
@@ -292,15 +294,11 @@ def _get_ids_key():
 
 @st.cache_data(ttl=300, max_entries=2, show_spinner=False)
 def _get_full_context_json_cached(ids_key):
-    """Returns ONE giant JSON string containing ALL data (no limits)"""
     parts = []
-
-    # Structured tables — ALL rows
     for table in ['students', 'exams', 'projects', 'letters']:
         rows = fetch_all(table)
         parts.append(f'"{table}": {json.dumps(rows, ensure_ascii=False, default=str)}')
 
-    # Datasets — use raw JSON (no re-serialization)
     ds_parts = []
     for ds in fetch_datasets_meta():
         raw = _dataset_raw_json(ds['id'])
@@ -314,7 +312,6 @@ def _get_full_context_json_cached(ids_key):
         meta_json = json.dumps(meta, ensure_ascii=False, default=str)
         ds_parts.append(meta_json[:-1] + f', "rows": {raw}}}')
 
-    # PDFs — FULL text
     pdf_parts = []
     for m in fetch_all('media'):
         text = m['text_content'] or ''
@@ -329,11 +326,10 @@ def _get_full_context_json_cached(ids_key):
     return result
 
 def build_ai_context_full():
-    """Return full context (parsed) — for simple_answer fallback"""
     return json.loads(_get_full_context_json_cached(_get_ids_key()))
 
 # ═══════════════════════════════════════════════
-# SMART SEARCH (fast mode — optional)
+# SMART SEARCH (fast mode)
 # ═══════════════════════════════════════════════
 def _extract_keywords(question):
     stopwords = {'මොකද','මොනවද','කොහොමද','කීයද','කවුද','කොහෙද','කවදද','ගැන',
@@ -359,7 +355,6 @@ def _search_rows(rows, keywords):
     return hits
 
 def build_ai_context_smart(question):
-    """Fast mode — keyword search"""
     keywords = _extract_keywords(question)
     ctx = {'question_keywords': keywords, 'structured_tables': {},
            'uploaded_datasets': [], 'uploaded_pdfs': []}
@@ -481,9 +476,7 @@ def _make_full_prompt(question, context_str):
 **ප්‍රශ්නය:** {question}"""
 
 def _gemini_multipass(question, context_str, key):
-    """For data > MAX_PROMPT_CHARS — split and process"""
     yield f"⚠️ දත්ත **{len(context_str):,}** chars — limit {MAX_PROMPT_CHARS:,}. කොටස් වලට බෙදලා විශ්ලේෂණය කරනවා...\n\n"
-
     try:
         ctx = json.loads(context_str)
     except Exception as e:
@@ -491,13 +484,10 @@ def _gemini_multipass(question, context_str, key):
         return
 
     chunks = []
-
-    # Split datasets by rows
     for ds in ctx.get('uploaded_datasets', []):
         rows = ds.get('rows', [])
         if not rows:
-            chunks.append({'type': 'dataset', 'data': ds})
-            continue
+            chunks.append({'type': 'dataset', 'data': ds}); continue
         row_size = len(json.dumps(rows[0], ensure_ascii=False, default=str)) if rows else 100
         rows_per_chunk = max(50, int(MAX_PROMPT_CHARS * 0.7 / max(row_size, 100)))
         if len(rows) <= rows_per_chunk:
@@ -509,7 +499,6 @@ def _gemini_multipass(question, context_str, key):
                 batch['batch_info'] = f"rows {i+1}-{min(i+rows_per_chunk, len(rows))}/{len(rows)}"
                 chunks.append({'type': 'dataset', 'data': batch})
 
-    # Structured tables
     for tbl, rows in ctx.get('structured_tables', {}).items():
         if not rows: continue
         row_size = len(json.dumps(rows[0], ensure_ascii=False, default=str)) if rows else 100
@@ -522,7 +511,6 @@ def _gemini_multipass(question, context_str, key):
                     'data': rows[i:i+rows_per_chunk],
                     'batch_info': f"rows {i+1}-{min(i+rows_per_chunk, len(rows))}/{len(rows)}"})
 
-    # PDFs
     for pdf in ctx.get('uploaded_pdfs', []):
         text = pdf.get('text', '')
         if len(text) <= MAX_PROMPT_CHARS * 0.7:
@@ -537,7 +525,6 @@ def _gemini_multipass(question, context_str, key):
 
     yield f"📦 **{len(chunks)}** chunks — එකින් එක extract කරනවා...\n\n"
 
-    # Extract from each chunk
     extracts = []
     for i, ch in enumerate(chunks):
         yield f"⏳ Chunk {i+1}/{len(chunks)}...\n"
@@ -581,18 +568,13 @@ Output in Sinhala if the question is in Sinhala."""
     yield from _gemini_stream_call(final_prompt, key)
 
 def ask_gemini_full(question, key):
-    """No limits — send all, multipass if needed"""
     context_str = _get_full_context_json_cached(_get_ids_key())
-
     if len(context_str) <= MAX_PROMPT_CHARS:
         prompt = _make_full_prompt(question, context_str)
         yield from _gemini_stream_call(prompt, key)
     else:
         yield from _gemini_multipass(question, context_str, key)
 
-# ═══════════════════════════════════════════════
-# SMART MODE — fast (keyword search)
-# ═══════════════════════════════════════════════
 def ask_gemini_smart(question, ctx, key):
     prompt = f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක්. (Fast search mode)
 
@@ -614,15 +596,12 @@ def ask_gemini_smart(question, ctx, key):
     yield from _gemini_stream_call(prompt, key)
 
 # ═══════════════════════════════════════════════
-# FALLBACK (no API key)
+# FALLBACK
 # ═══════════════════════════════════════════════
 def simple_answer(q, full_ctx):
-    """Fallback when no API key — keyword search on full data"""
-    ql = q.lower()
     keywords = _extract_keywords(q)
     lines = ["⚠️ **Gemini API Key නෑ** — keyword search පමණක්. Settings වලින් key දාන්න.\n"]
 
-    # Structured
     for tbl, rows in full_ctx.get('structured_tables', {}).items():
         if not rows: continue
         matched = _search_rows(rows, keywords) if keywords else []
@@ -634,10 +613,8 @@ def simple_answer(q, full_ctx):
                          if k not in ('id','created_at','source') and str(v)][:6]
                 lines.append("  • " + " | ".join(items))
 
-    # Datasets
     for ds in full_ctx.get('uploaded_datasets', []):
-        lines.append(f"\n📦 **{ds['name']}** — {ds['total_rows']} rows, "
-                     f"{len(ds['columns'])} cols")
+        lines.append(f"\n📦 **{ds['name']}** — {ds['total_rows']} rows, {len(ds['columns'])} cols")
         if ds.get('numeric_stats'):
             for col, s in ds['numeric_stats'].items():
                 lines.append(f"  📊 `{col}`: sum={s['sum']}, avg={s['avg']}, "
@@ -646,13 +623,11 @@ def simple_answer(q, full_ctx):
         if rows:
             matched = _search_rows(rows, keywords) if keywords else []
             to_show = matched[:15] if matched else rows[:5]
-            if matched:
-                lines.append(f"  🎯 {len(matched)} keyword matches:")
+            if matched: lines.append(f"  🎯 {len(matched)} keyword matches:")
             for r in to_show:
                 items = [f"{k}: {v}" for k, v in r.items() if str(v)][:6]
                 lines.append("  • " + " | ".join(items))
 
-    # PDFs
     for pdf in full_ctx.get('uploaded_pdfs', []):
         text = pdf.get('text', '')
         lines.append(f"\n📕 **{pdf['filename']}** ({len(text):,} chars)")
@@ -698,7 +673,7 @@ def transcribe_audio(audio_bytes):
         return None, str(e)
 
 # ═══════════════════════════════════════════════
-# OCR + PDF
+# OCR IMAGE
 # ═══════════════════════════════════════════════
 def ocr_image(file):
     try:
@@ -708,17 +683,96 @@ def ocr_image(file):
     except Exception as e:
         return f"❌ OCR දෝෂය: {e}"
 
+# ═══════════════════════════════════════════════
+# PDF EXTRACTION — 3-LAYER
+# ═══════════════════════════════════════════════
 def extract_pdf_text(file):
+    """
+    Multi-layer PDF extraction:
+      1. PyMuPDF (fitz)     — best for Sinhala Unicode + layout
+      2. pdfplumber         — best for tables
+      3. Tesseract OCR      — fallback for scanned PDFs
+    Returns: (text, error, method)
+    """
     try:
-        from pypdf import PdfReader
-        reader = PdfReader(file)
-        pages = []
-        for i, page in enumerate(reader.pages):
-            text = page.extract_text() or ''
-            pages.append(f"--- Page {i+1} ---\n{text}")
-        return '\n\n'.join(pages), None
+        file.seek(0)
+        raw = file.read()
     except Exception as e:
-        return None, str(e)
+        return None, f"File read error: {e}", None
+
+    # ═══════ Layer 1: PyMuPDF ═══════
+    try:
+        import fitz
+        doc = fitz.open(stream=raw, filetype="pdf")
+        pages = []
+        total_chars = 0
+        for i, page in enumerate(doc):
+            try:
+                text = page.get_text("text") or ''
+            except Exception:
+                text = ''
+            total_chars += len(text.strip())
+            pages.append(f"--- Page {i+1} ---\n{text}")
+        doc.close()
+        result = '\n\n'.join(pages)
+        if total_chars > 20:
+            return result, None, f"pymupdf ({total_chars:,} chars)"
+    except Exception:
+        pass
+
+    # ═══════ Layer 2: pdfplumber (tables) ═══════
+    try:
+        import pdfplumber
+        pages = []
+        total_chars = 0
+        with pdfplumber.open(io.BytesIO(raw)) as pdf:
+            for i, page in enumerate(pdf.pages):
+                try:
+                    text = page.extract_text() or ''
+                except Exception:
+                    text = ''
+                total_chars += len(text.strip())
+                try:
+                    tables = page.extract_tables()
+                    if tables:
+                        text += "\n\n[Tables]\n"
+                        for t in tables:
+                            for row in t:
+                                text += " | ".join(str(c or '') for c in row) + "\n"
+                except Exception:
+                    pass
+                pages.append(f"--- Page {i+1} ---\n{text}")
+        result = '\n\n'.join(pages)
+        if total_chars > 20:
+            return result, None, f"pdfplumber ({total_chars:,} chars)"
+    except Exception:
+        pass
+
+    # ═══════ Layer 3: OCR (scanned PDF) ═══════
+    try:
+        import fitz
+        import pytesseract
+        from PIL import Image
+        doc = fitz.open(stream=raw, filetype="pdf")
+        pages = []
+        total_chars = 0
+        for i, page in enumerate(doc):
+            try:
+                pix = page.get_pixmap(dpi=200)
+                img = Image.open(io.BytesIO(pix.tobytes("png")))
+                text = pytesseract.image_to_string(img, lang='sin+eng') or ''
+                total_chars += len(text.strip())
+                pages.append(f"--- Page {i+1} (OCR) ---\n{text}")
+            except Exception as e:
+                pages.append(f"--- Page {i+1} (OCR failed: {e}) ---")
+        doc.close()
+        result = '\n\n'.join(pages)
+        if total_chars > 20:
+            return result, None, f"OCR ({total_chars:,} chars)"
+        else:
+            return result, "PDF එකේ text හෝ OCR පෙළක් හමු නොවීය", "ocr-empty"
+    except Exception as e:
+        return None, f"හැම method එකක්ම fail: {e}", None
 
 # ═══════════════════════════════════════════════
 # PDF GENERATION
@@ -880,33 +934,55 @@ def render_import_for(category):
                 st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
                 st.balloons()
 
+    # ═══════ PDF ═══════
     with t3:
-        st.caption("PDF එකේ **සම්පූර්ණ පෙළ** media ගබඩාවට save වේ.")
+        st.caption("**PyMuPDF → pdfplumber → OCR** (3-layer). "
+                   "ස්කෑන් කළ PDF වලට OCR auto-fallback.")
         pdf_file = st.file_uploader("PDF තෝරන්න", type=['pdf'], key=f"pdf_up_{category}")
         if pdf_file and st.button("📖 පෙළ උපුටා ගන්න", key=f"pdf_ext_{category}"):
-            with st.spinner("⏳ කියවමින්..."):
-                text, err = extract_pdf_text(pdf_file)
-            if err: st.error(f"❌ {err}")
+            with st.spinner("⏳ PDF කියවමින් (PyMuPDF → pdfplumber → OCR)..."):
+                text, err, method = extract_pdf_text(pdf_file)
+            if err and not text:
+                st.error(f"❌ {err}")
             else:
-                st.success(f"✅ සම්පූර්ණ පෙළ: **{len(text):,}** අකුරු")
-                st.text_area("පෙරදසුන", text[:2000], height=200, disabled=True,
-                             key=f"pdf_prev_{category}")
+                if method:
+                    st.success(f"✅ **{method}** — සම්පූර්ණ පෙළ: **{len(text):,}** අකුරු")
+                if err:
+                    st.warning(f"⚠️ {err}")
+
+                # Quality check
+                sinhala_chars = len(re.findall(r'[\u0D80-\u0DFF]', text))
+                latin_chars = len(re.findall(r'[a-zA-Z]', text))
+                st.markdown(f"**📊 ගුණාත්මක විශ්ලේෂණය:**")
+                c1, c2, c3 = st.columns(3)
+                c1.metric("සිංහල අකුරු", f"{sinhala_chars:,}")
+                c2.metric("English අකුරු", f"{latin_chars:,}")
+                c3.metric("මුළු අකුරු", f"{len(text):,}")
+
+                if len(text) > 100 and sinhala_chars == 0 and latin_chars == 0:
+                    st.warning("⚠️ අකුරු තියෙනවා ඒත් සිංහල/English හඳුනාගත්තේ නෑ — "
+                               "Legacy font encoding වෙන්න පුළුවන්.")
+
+                st.text_area("පෙරදසුන (පළමු 2000 අකුරු)", text[:2000], height=200,
+                             disabled=True, key=f"pdf_prev_{category}")
                 cat_choice = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
                     index=list(CATEGORY_LABELS.keys()).index(category),
                     format_func=lambda x: CATEGORY_LABELS[x],
                     key=f"pdfcat_{category}")
-                if st.button("💾 ගබඩා කරන්න", type="primary",
-                             key=f"pdf_save_{category}"):
-                    c = db()
-                    c.execute("""INSERT INTO media
-                        (filename, file_type, text_content, category, created_at)
-                        VALUES (?, ?, ?, ?, ?)""",
-                        (pdf_file.name, 'application/pdf', text, cat_choice,
-                         datetime.now().isoformat()))
-                    c.commit(); c.close()
-                    _clear_data_caches()
-                    st.success("✅ PDF පෙළ ගබඩා විය")
-                    st.balloons()
+                if st.button("💾 ගබඩා කරන්න", type="primary", key=f"pdf_save_{category}"):
+                    if len(text.strip()) < 20:
+                        st.error("❌ පෙළ හිස් හෝ ඉතා කුඩා — ගබඩා කරන්නේ නෑ")
+                    else:
+                        c = db()
+                        c.execute("""INSERT INTO media
+                            (filename, file_type, text_content, category, created_at)
+                            VALUES (?, ?, ?, ?, ?)""",
+                            (pdf_file.name, 'application/pdf', text, cat_choice,
+                             datetime.now().isoformat()))
+                        c.commit(); c.close()
+                        _clear_data_caches()
+                        st.success(f"✅ PDF පෙළ ගබඩා විය — **{len(text):,}** අකුරු")
+                        st.balloons()
 
 # ═══════════════════════════════════════════════
 # DATASET CARD
@@ -962,12 +1038,11 @@ with st.sidebar:
     st.markdown(f"- 📊 Manual විභාග: **{stats['exams']}**")
 
 # ═══════════════════════════════════════════════
-# AI CHAT — FULL MODE (no limits) + Smart toggle
+# AI CHAT
 # ═══════════════════════════════════════════════
 if page == "🤖 AI චැට්":
     st.markdown("# 🤖 AI සහායක")
 
-    # Mode toggle
     mode = st.radio("**AI Mode:**",
         ["📤 Full Data (no limits) — හැම දත්තයක්ම AI ට",
          "🚀 Smart Search (fast) — keyword search"],
@@ -1238,10 +1313,12 @@ elif page == "✉️ ලිපි":
         else: st.info("තවම import කරලා නෑ")
 
 # ═══════════════════════════════════════════════
-# SCAN (OCR)
+# SCAN (OCR) + RE-EXTRACT
 # ═══════════════════════════════════════════════
 elif page == "🖼️ ස්කෑන්":
-    st.markdown("# 🖼️ පින්තූර ස්කෑන් (OCR)")
+    st.markdown("# 🖼️ පින්තූර ස්කෑන් + PDF Re-extract")
+
+    st.markdown("### 📸 පින්තූරයක් OCR කරන්න")
     uploaded = st.file_uploader("📸 පින්තූරය", type=['png','jpg','jpeg'])
     if uploaded:
         st.image(uploaded, caption=uploaded.name, use_container_width=True)
@@ -1259,19 +1336,64 @@ elif page == "🖼️ ස්කෑන්":
                     (uploaded.name, uploaded.type, text, cat, datetime.now().isoformat()))
                 c.commit(); c.close(); _clear_data_caches()
                 st.success("✅"); st.rerun()
+
     st.markdown("---")
     st.markdown("### 📚 උඩුගත කළ PDF/ස්කෑන්")
+    st.caption("පෙළ කුඩා/වැරදි නම් → නැවත extract කරන්න (PyMuPDF → pdfplumber → OCR)")
+
     media = fetch_all('media')
     if media:
         for m in media:
-            with st.expander(f"📕 {m['filename']} [{m['category']}] — {m['created_at'][:10]}"):
-                st.markdown(f"**{len(m['text_content'] or ''):,} අකුරු**")
-                st.text_area("පෙළ", (m['text_content'] or '')[:3000], height=200,
+            text = m['text_content'] or ''
+            text_len = len(text)
+            sinhala = len(re.findall(r'[\u0D80-\u0DFF]', text))
+            latin = len(re.findall(r'[a-zA-Z]', text))
+            status = "✅" if text_len > 100 and (sinhala + latin > 0) else "⚠️"
+
+            with st.expander(f"{status} 📕 {m['filename']} [{m['category']}] — "
+                             f"**{text_len:,}** අකුරු — {m['created_at'][:10]}"):
+                c1, c2, c3 = st.columns(3)
+                c1.metric("සිංහල", f"{sinhala:,}")
+                c2.metric("English", f"{latin:,}")
+                c3.metric("මුළු", f"{text_len:,}")
+
+                if text_len < 100:
+                    st.warning("⚠️ පෙළ ඉතා කුඩා — නැවත extract කරන්න")
+                elif sinhala == 0 and latin == 0 and text_len > 100:
+                    st.warning("⚠️ අකුරු encoding ප්‍රශ්නයක් — නැවත extract කරන්න")
+                else:
+                    st.success("✅ පෙළ හොඳින් extract වී ඇත")
+
+                st.text_area("පෙළ (පළමු 3000 අකුරු)", text[:3000], height=200,
                              disabled=True, key=f"mv_{m['id']}")
-                if st.button("🗑 මකන්න", key=f"delmv_{m['id']}"):
-                    c = db(); c.execute('DELETE FROM media WHERE id=?', (m['id'],))
-                    c.commit(); c.close(); _clear_data_caches(); st.rerun()
-    else: st.info("නැහැ")
+
+                # ─── Re-extract ───
+                st.markdown("**🔁 නැවත extract කරන්න (ලොකු/වැරදි නම්):**")
+                new_pdf = st.file_uploader(
+                    "අදාළ PDF ෆයිල් එක ආයෙත් upload කරන්න",
+                    type=['pdf'], key=f"reext_{m['id']}")
+                c1, c2 = st.columns(2)
+                with c1:
+                    if new_pdf and st.button("🔁 Re-extract", key=f"reext_btn_{m['id']}"):
+                        with st.spinner("⏳ නැවත කියවමින්..."):
+                            new_text, err, method = extract_pdf_text(new_pdf)
+                        if new_text and len(new_text.strip()) > 20:
+                            c = db()
+                            c.execute('UPDATE media SET text_content=? WHERE id=?',
+                                      (new_text, m['id']))
+                            c.commit(); c.close()
+                            _clear_data_caches()
+                            st.success(f"✅ නැවත extract විය — **{len(new_text):,}** "
+                                       f"අකුරු ({method})")
+                            st.rerun()
+                        else:
+                            st.error(f"❌ නැවත extract fail: {err}")
+                with c2:
+                    if st.button("🗑 මකන්න", key=f"delmv_{m['id']}"):
+                        c = db(); c.execute('DELETE FROM media WHERE id=?', (m['id'],))
+                        c.commit(); c.close(); _clear_data_caches(); st.rerun()
+    else:
+        st.info("PDF/ස්කෑන් නෑ")
 
 # ═══════════════════════════════════════════════
 # ALL DATASETS
@@ -1308,22 +1430,29 @@ elif page == "⚙️ සැකසුම්":
     if st.button("💾 සුරකින්න", type="primary"):
         set_setting('gemini_key', key_input.strip())
         st.success("✅")
+
     st.markdown(f"""
     ---
+    ### 📕 PDF Extraction (3-layer)
+    1. **PyMuPDF (fitz)** — Sinhala Unicode + layout (වේගවත්, හොඳම)
+    2. **pdfplumber** — tables (ලකුණු වගු)
+    3. **Tesseract OCR** — ස්කෑන් කළ PDFs (auto fallback)
+
+    **⚠️ නිර්දේශ:**
+    - පෙළ කුඩා/වැරදි නම් → 🖼️ ස්කෑන් page → **🔁 Re-extract**
+    - ස්කෑන් PDF → OCR එකෙන් හරියන්න පුළුවන් (page එකකට 3-5s)
+    - Legacy Sinhala fonts → 100% නෑ, නමුත් OCR හොඳයි
+
     ### 📤 Full Mode (no limits)
-    - **හැම දත්තයක්ම AI ට යවනවා** — row limit නෑ, column limit නෑ
+    - **හැම දත්තයක්ම AI ට** — row limit නෑ
     - Gemini limit: **{MAX_PROMPT_CHARS:,} chars** (1M tokens ≈ 4M chars)
-    - දත්ත මේකට වඩා ලොකු නම් → **auto multipass**
-      - කොටස් වලට බෙදලා → extract → combine → final answer
-    - හැම පේළියම, හැම PDF එකේම සම්පූර්ණ පෙළ
+    - දත්ත ලොකු නම් → **auto multipass**
 
     ### 🚀 Smart Mode (fast)
     - ප්‍රශ්නයේ keywords වලට අදාළ rows විතරයි
     - වේගවත් නමුත් සම්පූර්ණ නෑ
 
-    ### ⚠️ සටහන්
-    - Full mode එකේ **වේගය** දත්ත ප්‍රමාණය අනුව වෙනස් වේ
-    - 100k rows → ~10M chars → ~4 chunks → ~1-2 min
-    - Smart mode → තත්පර කිහිපයක්
-    - **Gemini API key අවශ්‍යයි** — නැත්නම් keyword search fallback පමණයි
+    ### ⚠️ Requirements
+    - `pymupdf`, `pdfplumber`, `pytesseract`, `pypdf` — requirements.txt
+    - `tesseract-ocr`, `tesseract-ocr-sin` — packages.txt
     """)
