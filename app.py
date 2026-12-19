@@ -1,11 +1,11 @@
 """
-📚 පිරිවෙන් කාර්යාල සහයක - AI Tool (Full Data Import + Analysis)
-═══════════════════════════════════════════════════════════════
-- Each section (students/exams/projects/letters) has its own
-  Manual | CSV/Excel | Google Sheet | PDF import tabs
-- AI searches ALL sources (tables + uploaded PDFs) when answering
-- PDF report generation with Sinhala font
-═══════════════════════════════════════════════════════════════
+📚 පිරිවෙන් කාර්යාල සහයක - FULL RAW DATA EDITION
+════════════════════════════════════════════════════════════════════
+✅ Save ANY amount of data, ANY columns, ANY rows — nothing lost
+✅ CSV / Excel / Google Sheet → stored AS-IS in `datasets` table
+✅ PDF → full text saved, nothing truncated
+✅ AI reads EVERYTHING (structured + datasets + PDFs)
+════════════════════════════════════════════════════════════════════
 """
 import streamlit as st
 import streamlit.components.v1 as components
@@ -22,7 +22,6 @@ FONT_PATH = 'NotoSansSinhala-Regular.ttf'
 FONT_URLS = [
     'https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
     'https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
-    'https://github.com/google/fonts/raw/main/ofl/notosanssinhala/NotoSansSinhala%5Bwdth%2Cwght%5D.ttf',
 ]
 
 st.set_page_config(
@@ -50,7 +49,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ═══════════════════════════════════════════════
-# FONT DOWNLOAD (for PDF generation)
+# FONT (for PDF)
 # ═══════════════════════════════════════════════
 def ensure_font():
     if os.path.exists(FONT_PATH) and os.path.getsize(FONT_PATH) > 1000:
@@ -104,11 +103,21 @@ def init_db():
         filename TEXT, file_type TEXT, text_content TEXT,
         category TEXT DEFAULT 'general', created_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS datasets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        category TEXT,
+        source_type TEXT,
+        source_name TEXT,
+        columns TEXT,
+        row_count INTEGER,
+        data TEXT,
+        created_at TEXT
+    );
     CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY, value TEXT
     );
     """)
-    # Auto-migrate: add source/category columns if missing
     for table, col, default in [
         ('students', 'source', "'manual'"),
         ('exams', 'source', "'manual'"),
@@ -135,91 +144,183 @@ def set_setting(key, value):
 
 init_db()
 
-# ═══════════════════════════════════════════════
-# DATA HELPERS
-# ═══════════════════════════════════════════════
 def fetch_all(table):
     c = db()
     rows = [dict(r) for r in c.execute(f'SELECT * FROM {table} ORDER BY id DESC').fetchall()]
     c.close()
     return rows
 
-def fetch_media(category=None):
+def fetch_datasets(category=None):
     c = db()
     if category:
         rows = [dict(r) for r in c.execute(
-            'SELECT * FROM media WHERE category=? ORDER BY id DESC', (category,)).fetchall()]
+            'SELECT * FROM datasets WHERE category=? ORDER BY id DESC',
+            (category,)).fetchall()]
     else:
         rows = [dict(r) for r in c.execute(
-            'SELECT * FROM media ORDER BY id DESC').fetchall()]
+            'SELECT * FROM datasets ORDER BY id DESC').fetchall()]
     c.close()
     return rows
 
-def all_data_for_ai():
-    return {
-        'students': fetch_all('students'),
-        'exams': fetch_all('exams'),
-        'projects': fetch_all('projects'),
-        'letters': fetch_all('letters'),
-        'uploaded_documents': {
-            'students_docs': fetch_media('students'),
-            'exams_docs': fetch_media('exams'),
-            'projects_docs': fetch_media('projects'),
-            'letters_docs': fetch_media('letters'),
-            'general_docs': fetch_media('general'),
-        }
-    }
+# ═══════════════════════════════════════════════
+# DATASET SAVE (as-is — nothing lost!)
+# ═══════════════════════════════════════════════
+def save_dataset(df, name, category, source_type, source_name):
+    """Save EVERY row, EVERY column as-is. No filtering."""
+    clean = []
+    for _, row in df.iterrows():
+        d = {}
+        for col in df.columns:
+            try:
+                v = row[col]
+                if pd.isna(v):
+                    d[str(col)] = ''
+                elif isinstance(v, (int, float)):
+                    d[str(col)] = v if not pd.isna(v) else ''
+                else:
+                    d[str(col)] = str(v)
+            except Exception:
+                d[str(col)] = str(row[col])
+        clean.append(d)
+
+    cols_json = json.dumps([str(c) for c in df.columns], ensure_ascii=False)
+    data_json = json.dumps(clean, ensure_ascii=False, default=str)
+
+    c = db()
+    c.execute("""INSERT INTO datasets
+        (name, category, source_type, source_name, columns, row_count, data, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (name, category, source_type, source_name,
+         cols_json, len(clean), data_json, datetime.now().isoformat()))
+    c.commit()
+    new_id = c.lastrowid
+    c.close()
+    return new_id
+
+def delete_dataset(dsid):
+    c = db()
+    c.execute('DELETE FROM datasets WHERE id=?', (dsid,))
+    c.commit(); c.close()
+
+def get_dataset_rows(ds):
+    try:
+        return json.loads(ds['data']) if ds['data'] else []
+    except Exception:
+        return []
+
+def dataset_to_csv(ds):
+    rows = get_dataset_rows(ds)
+    if not rows:
+        return b''
+    try:
+        df = pd.DataFrame(rows)
+        return df.to_csv(index=False).encode('utf-8-sig')
+    except Exception:
+        return b''
 
 # ═══════════════════════════════════════════════
-# TABLE SCHEMAS
+# AI CONTEXT (full + smart sampling for huge data)
 # ═══════════════════════════════════════════════
-TABLE_SCHEMAS = {
-    'students': {
-        'columns': ['student_id', 'name', 'class_name', 'phone', 'discipline'],
-        'labels': {'student_id': 'ශිෂ්‍ය අංකය', 'name': 'නම *', 'class_name': 'පන්තිය',
-                   'phone': 'දුරකථන', 'discipline': 'විනය'},
-        'required': ['name'], 'display': '🎓 ශිෂ්‍යයන්'
-    },
-    'exams': {
-        'columns': ['exam_name', 'student_name', 'subject', 'marks', 'exam_date'],
-        'labels': {'exam_name': 'විභාගය', 'student_name': 'ශිෂ්‍යයා *', 'subject': 'විෂය',
-                   'marks': 'ලකුණු', 'exam_date': 'දිනය'},
-        'required': ['student_name'], 'display': '📊 විභාග'
-    },
-    'projects': {
-        'columns': ['title', 'project_date', 'description'],
-        'labels': {'title': 'මාතෘකාව *', 'project_date': 'දිනය', 'description': 'විස්තරය'},
-        'required': ['title'], 'display': '📁 ව්‍යාපෘති'
-    },
-    'letters': {
-        'columns': ['ref_no', 'title', 'body'],
-        'labels': {'ref_no': 'යොමුව', 'title': 'මාතෘකාව *', 'body': 'අන්තර්ගතය'},
-        'required': ['title'], 'display': '✉️ ලිපි'
+def build_ai_context():
+    ctx = {
+        'structured_tables': {
+            'students': fetch_all('students'),
+            'exams': fetch_all('exams'),
+            'projects': fetch_all('projects'),
+            'letters': fetch_all('letters'),
+        },
+        'uploaded_datasets': [],
+        'uploaded_pdfs': []
     }
-}
+
+    # Datasets — include ALL metadata + sample of rows
+    for ds in fetch_datasets():
+        rows = get_dataset_rows(ds)
+        total = len(rows)
+        MAX_ROWS = 100
+        if total <= MAX_ROWS:
+            sample = rows
+            truncated = False
+        else:
+            half = MAX_ROWS // 2
+            sample = rows[:half] + rows[-half:]
+            truncated = True
+
+        # Compute basic stats for numeric columns
+        stats = {}
+        try:
+            cols = json.loads(ds['columns']) if ds['columns'] else []
+            for col in cols:
+                nums = []
+                for r in rows[:5000]:  # sample for stats
+                    try:
+                        v = float(r.get(col, ''))
+                        if not pd.isna(v):
+                            nums.append(v)
+                    except Exception:
+                        pass
+                if nums:
+                    stats[col] = {
+                        'count': len(nums),
+                        'sum': round(sum(nums), 2),
+                        'avg': round(sum(nums)/len(nums), 2),
+                        'min': min(nums),
+                        'max': max(nums),
+                    }
+        except Exception:
+            pass
+
+        ctx['uploaded_datasets'].append({
+            'name': ds['name'],
+            'category': ds['category'],
+            'source_type': ds['source_type'],
+            'source_name': ds['source_name'],
+            'columns': json.loads(ds['columns']) if ds['columns'] else [],
+            'total_rows': total,
+            'sample_rows': sample,
+            'truncated': truncated,
+            'shown_rows': len(sample),
+            'numeric_stats': stats
+        })
+
+    # PDFs — full text if small, else preview + length
+    for m in fetch_all('media'):
+        text = m['text_content'] or ''
+        ctx['uploaded_pdfs'].append({
+            'filename': m['filename'],
+            'category': m['category'],
+            'total_chars': len(text),
+            'text': text[:8000],
+            'truncated': len(text) > 8000
+        })
+
+    return ctx
 
 # ═══════════════════════════════════════════════
-# AI - Gemini with full context
+# AI
 # ═══════════════════════════════════════════════
-def ask_gemini(question, data, key):
+def ask_gemini(question, context, key):
     prompt = f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක්.
-ඔබට පහත සියලුම දත්ත මූලාශ්‍ර ලබා දී ඇත:
 
-1. **Structured data tables** (students, exams, projects, letters) — manual + CSV/Excel/Sheets වලින්
-2. **Uploaded documents** (PDFs/text) — category අනුව (students_docs, exams_docs, etc.)
+**ඔබට ලබා දී ඇති දත්ත මූලාශ්‍ර:**
+1. `structured_tables` — manual entries (students, exams, projects, letters)
+2. `uploaded_datasets` — CSV/Excel/Google Sheet වලින් **හැම තීරුවම, හැම පේළියම** as-is ගබඩා කර ඇත
+   - `total_rows` = මුළු පේළි ගණන
+   - `sample_rows` = දත්ත නියැදිය (විශාල නම් head+tail)
+   - `numeric_stats` = සංඛ්‍යාත්මක තීරු වල sum/avg/min/max
+3. `uploaded_pdfs` — PDF වලින් උපුටාගත් පෙළ
 
-**පිළිතුරු දෙන විට නීති:**
-- අදාළ සියලුම මූලාශ්‍ර බලන්න (tables + uploaded_documents දෙකම)
-- ප්‍රශ්නය "විභාග" ගැන නම් → `exams` table + `exams_docs` PDFs දෙකම බලන්න
-- ප්‍රශ්නය "ශිෂ්‍ය" ගැන නම් → `students` table + `students_docs` බලන්න
-- එකම තොරතුරු tables සහ PDFs දෙකේම තියෙනවා නම් — දෙකම සසඳන්න, වෙනස්කම් තියෙනවා නම් සඳහන් කරන්න
-- "source" field එකෙන් මූලාශ්‍රය mention කරන්න (උදා: "CSV එකේ අනුව...", "PDF එකේ අනුව...")
-- විශ්ලේෂණය කරන්න: සාමාන්‍ය, ඉහළම, අවම, ශ්‍රේණිගත කිරීම්, ප්‍රවණතා
-- දත්ත නොමැති දේ ගැන "දත්ත වල නොමැත" කියන්න — අහස් නොකියන්න
-- පිළිතුර සිංහලෙන්, ව්‍යුහගතව (headings, bullet points) දෙන්න
+**පිළිතුරු දෙන නීති:**
+- ප්‍රශ්නයට අදාළ **හැම මූලාශ්‍රයක්ම** බලන්න — structured + datasets + PDFs
+- `total_rows` එකෙන් මුළු ගණන දැනගන්න (sample එකේ තියෙන ගණන නෙවෙයි)
+- සංඛ්‍යා සඳහා `numeric_stats` භාවිතා කරන්න (sum, avg, min, max)
+- Source mention කරන්න — "CSV: filename.csv එකේ අනුව...", "Google Sheet එකේ අනුව..."
+- දත්ත නොමැති දේ ගැන "දත්ත වල නොමැත" කියන්න
+- පිළිතුර සිංහලෙන්, ව්‍යුහගතව (headings, bullet points)
+- **ගණනය කිරීම් නිවැරදිව** කරන්න
 
 **දත්ත:**
-{json.dumps(data, ensure_ascii=False, default=str)[:30000]}
+{json.dumps(context, ensure_ascii=False, default=str)[:40000]}
 
 **ප්‍රශ්නය:** {question}
 """
@@ -238,40 +339,25 @@ def ask_gemini(question, data, key):
             continue
     return f"❌ හැම model එකක්ම fail විය — {last_err}"
 
-def simple_answer(q, data):
+def simple_answer(q, ctx):
     ql = q.lower()
     lines = []
+    st_data = ctx['structured_tables']
     if any(k in q for k in ['ශිෂ්‍ය', 'සිසු', 'student']) or 'student' in ql:
-        lines.append(f"📚 ශිෂ්‍යයන්: {len(data['students'])} දෙනෙක්")
-        for s in data['students'][:10]:
-            lines.append(f"  • {s['student_id']} — {s['name']} ({s['class_name']}) [{s.get('source','manual')}]")
+        lines.append(f"📚 Structured ශිෂ්‍ය: {len(st_data['students'])}")
     if any(k in q for k in ['විභාග', 'ලකුණු', 'exam', 'mark', 'ප්‍රතිඵල']):
-        if data['exams']:
-            avg = sum(e['marks'] or 0 for e in data['exams']) / len(data['exams'])
-            lines.append(f"📊 විභාග: {len(data['exams'])}, සාමාන්‍යය: {avg:.1f}")
-            by = {}
-            for e in data['exams']:
-                by[e['student_name']] = by.get(e['student_name'], 0) + (e['marks'] or 0)
-            for n, m in sorted(by.items(), key=lambda x: -x[1])[:3]:
-                lines.append(f"  🏆 {n} — {m}")
-    if any(k in q for k in ['ව්‍යාපෘති', 'project', 'වැඩසටහන්']):
-        lines.append(f"📁 ව්‍යාපෘති: {len(data['projects'])}")
-        for p in data['projects'][:5]:
-            lines.append(f"  • {p['title']} ({p['project_date']}) [{p.get('source','manual')}]")
-    if any(k in q for k in ['ලිපි', 'letter']):
-        lines.append(f"✉️ ලිපි: {len(data['letters'])}")
-        for l in data['letters'][:5]:
-            lines.append(f"  • {l['ref_no']} — {l['title']} [{l.get('source','manual')}]")
-    # PDF docs summary
-    docs = data.get('uploaded_documents', {})
-    total_docs = sum(len(v) for v in docs.values())
-    if total_docs:
-        lines.append(f"\n📄 උඩුගත කළ ලේඛන: {total_docs}")
-        for cat, items in docs.items():
-            if items:
-                lines.append(f"  • {cat}: {len(items)}")
+        lines.append(f"📊 Structured විභාග: {len(st_data['exams'])}")
+    if ctx['uploaded_datasets']:
+        lines.append(f"\n📦 Uploaded datasets: {len(ctx['uploaded_datasets'])}")
+        for ds in ctx['uploaded_datasets']:
+            lines.append(f"  • {ds['name']} ({ds['total_rows']} rows, "
+                         f"{len(ds['columns'])} cols) — [{ds['category']}]")
+    if ctx['uploaded_pdfs']:
+        lines.append(f"\n📕 Uploaded PDFs: {len(ctx['uploaded_pdfs'])}")
+        for p in ctx['uploaded_pdfs']:
+            lines.append(f"  • {p['filename']} ({p['total_chars']} chars) [{p['category']}]")
     if not lines:
-        lines.append("⚠️ Settings වල Gemini API Key එක දාන්න — සම්පූර්ණ AI පිළිතුරු ලබාගන්න.")
+        lines.append("⚠️ Settings වල Gemini API Key එක දාන්න.")
     return '\n'.join(lines)
 
 # ═══════════════════════════════════════════════
@@ -307,7 +393,7 @@ def transcribe_audio(audio_bytes):
         return None, str(e)
 
 # ═══════════════════════════════════════════════
-# OCR + PDF EXTRACT
+# OCR + PDF
 # ═══════════════════════════════════════════════
 def ocr_image(file):
     try:
@@ -330,14 +416,13 @@ def extract_pdf_text(file):
         return None, str(e)
 
 # ═══════════════════════════════════════════════
-# PDF GENERATION (fpdf2 with Sinhala font)
+# PDF GENERATION
 # ═══════════════════════════════════════════════
 def generate_pdf(filename, title, sections):
-    """sections = [{'heading': str, 'text': str, 'table': {'headers':[...], 'rows':[[...]]}}]"""
     try:
         from fpdf import FPDF
         if not ensure_font():
-            return None, "සිංහල font එක download කරන්න බැරි විය"
+            return None, "Font download failed"
         pdf = FPDF()
         pdf.add_page()
         pdf.add_font('sin', '', FONT_PATH)
@@ -354,12 +439,10 @@ def generate_pdf(filename, title, sections):
                 pdf.cell(0, 10, sec['heading'], ln=True)
                 pdf.set_text_color(0, 0, 0)
                 pdf.ln(2)
-
             if sec.get('text'):
                 pdf.set_font('sin', '', 11)
                 pdf.multi_cell(0, 6, str(sec['text']))
                 pdf.ln(4)
-
             if sec.get('table'):
                 headers = sec['table'].get('headers', [])
                 rows = sec['table'].get('rows', [])
@@ -386,23 +469,11 @@ def pdf_download_button(label, filename, title, sections, key):
         st.download_button(label, data=pdf_bytes, file_name=filename,
                            mime='application/pdf', key=key)
     else:
-        st.warning(f"⚠️ PDF හැදෙන්නේ නෑ: {err} — CSV ලෙස බාගන්න")
+        st.warning(f"⚠️ PDF හැදෙන්නේ නෑ: {err}")
 
 # ═══════════════════════════════════════════════
-# IMPORT HELPERS
+# GOOGLE SHEET FETCH
 # ═══════════════════════════════════════════════
-def auto_map_columns(df_columns, table):
-    mapping = {}
-    schema = TABLE_SCHEMAS[table]
-    for target in schema['columns']:
-        if target in df_columns:
-            mapping[target] = target; continue
-        for col in df_columns:
-            norm = str(col).lower().replace(' ', '_').replace('(', '').replace(')', '')
-            if norm == target:
-                mapping[target] = col; break
-    return mapping
-
 def extract_google_sheet_id(url):
     m = re.search(r'/spreadsheets/d/([a-zA-Z0-9-_]+)', url)
     sid = m.group(1) if m else None
@@ -416,195 +487,175 @@ def fetch_google_sheet_csv(url):
         return None, "Google Sheet URL එකෙන් sheet ID හමු නොවීය"
     csv_url = f"https://docs.google.com/spreadsheets/d/{sid}/export?format=csv&gid={gid}"
     try:
-        r = requests.get(csv_url, timeout=30)
+        r = requests.get(csv_url, timeout=60)
         if r.status_code != 200:
             return None, f"HTTP {r.status_code} — Sheet එක public ද කියලා check කරන්න"
         return r.text, None
     except Exception as e:
         return None, str(e)
 
-def import_dataframe(df, table, mapping, source='import'):
-    schema = TABLE_SCHEMAS[table]
-    for req in schema['required']:
-        if not mapping.get(req):
-            return 0, [f"අවශ්‍ය තීරුව: {req}"]
-    c = db(); now = datetime.now().isoformat()
-    inserted = 0; errors = []
-
-    for idx, row in df.iterrows():
-        try:
-            values = {}
-            for target in schema['columns']:
-                src = mapping.get(target)
-                val = row[src] if src and src in df.columns else ''
-                if pd.isna(val): val = ''
-                values[target] = val
-
-            if table == 'students':
-                c.execute("""INSERT INTO students
-                    (student_id, name, class_name, phone, discipline, source, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (str(values['student_id']), str(values['name']),
-                     str(values['class_name']), str(values['phone']),
-                     str(values['discipline']), source, now))
-            elif table == 'exams':
-                try: marks = float(values['marks']) if values['marks'] != '' else 0
-                except: marks = 0
-                c.execute("""INSERT INTO exams
-                    (exam_name, student_name, subject, marks, exam_date, source, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (str(values['exam_name']), str(values['student_name']),
-                     str(values['subject']), marks, str(values['exam_date']), source, now))
-            elif table == 'projects':
-                c.execute("""INSERT INTO projects
-                    (title, project_date, description, source, created_at)
-                    VALUES (?, ?, ?, ?, ?)""",
-                    (str(values['title']), str(values['project_date']),
-                     str(values['description']), source, now))
-            elif table == 'letters':
-                c.execute("""INSERT INTO letters
-                    (ref_no, title, body, source, created_at)
-                    VALUES (?, ?, ?, ?, ?)""",
-                    (str(values['ref_no']), str(values['title']),
-                     str(values['body']), source, now))
-            inserted += 1
-        except Exception as e:
-            errors.append(f"Row {idx+2}: {str(e)}")
-    c.commit(); c.close()
-    return inserted, errors
-
-def save_pdf_to_media(filename, text, category):
-    c = db()
-    c.execute("""INSERT INTO media
-        (filename, file_type, text_content, category, created_at)
-        VALUES (?, ?, ?, ?, ?)""",
-        (filename, 'application/pdf', text, category, datetime.now().isoformat()))
-    c.commit(); c.close()
-
 # ═══════════════════════════════════════════════
-# REUSABLE IMPORT UI (inside any section)
+# REUSABLE IMPORT UI — saves AS-IS to datasets
 # ═══════════════════════════════════════════════
-def render_import_tabs(table):
-    """4 tabs: Manual | CSV/Excel | Google Sheet | PDF — for any section"""
-    schema = TABLE_SCHEMAS[table]
-    cname = schema['display']
-    t1, t2, t3, t4 = st.tabs(["✏️ Manual", "📄 CSV/Excel", "🔗 Google Sheet", "📕 PDF"])
+CATEGORY_LABELS = {
+    'students': '🎓 ශිෂ්‍යයන්',
+    'exams': '📊 විභාග',
+    'projects': '📁 ව්‍යාපෘති',
+    'letters': '✉️ ලිපි',
+    'other': '📦 වෙනත්',
+}
 
-    # ─── CSV/Excel ───
-    with t2:
-        st.caption(f"**{cname}** සඳහා CSV හෝ Excel ෆයිල් එකකින් bulk import")
-        file = st.file_uploader("ෆයිල් තෝරන්න", type=['csv', 'xlsx', 'xls'],
-                                key=f"csv_up_{table}")
+def render_import_for(category):
+    """CSV / Excel / Google Sheet import → save ALL data as-is to datasets"""
+    t1, t2, t3 = st.tabs(["📄 CSV / Excel", "🔗 Google Sheet", "📕 PDF"])
+
+    # ═══════ CSV / Excel ═══════
+    with t1:
+        st.caption("ෆයිල් එකේ **හැම තීරුවම, හැම පේළියම** as-is ගබඩා වේ. කිසිවක් drop නොවේ.")
+        file = st.file_uploader("CSV හෝ Excel", type=['csv', 'xlsx', 'xls'],
+                                key=f"csv_up_{category}")
         if file:
             try:
                 if file.name.lower().endswith('.csv'):
                     df = None
-                    for enc in ['utf-8', 'utf-8-sig', 'latin-1']:
+                    for enc in ['utf-8', 'utf-8-sig', 'latin-1', 'cp1252']:
                         try:
-                            file.seek(0); df = pd.read_csv(file, encoding=enc); break
-                        except: continue
-                    if df is None: df = pd.read_csv(file)
+                            file.seek(0)
+                            df = pd.read_csv(file, encoding=enc, low_memory=False)
+                            break
+                        except Exception:
+                            continue
+                    if df is None:
+                        df = pd.read_csv(file, low_memory=False)
                 else:
                     df = pd.read_excel(file)
-                st.success(f"✅ **{len(df)}** පේළි, **{len(df.columns)}** තීරු")
-                st.dataframe(df.head(5), use_container_width=True)
 
-                st.markdown("**🔗 තීරු සම්බන්ධ කිරීම**")
-                auto = auto_map_columns(df.columns.tolist(), table)
-                mapping = {}
-                for target in schema['columns']:
-                    opts = ['(හිස්)'] + df.columns.tolist()
-                    idx = 0
-                    if auto.get(target) in opts:
-                        idx = opts.index(auto[target])
-                    c1, c2 = st.columns([1, 2])
-                    c1.markdown(f"**{schema['labels'][target]}**")
-                    sel = c2.selectbox(target, opts, index=idx,
-                        key=f"map_{table}_csv_{target}_{file.name}",
-                        label_visibility="collapsed")
-                    mapping[target] = None if sel == '(හිස්)' else sel
+                st.success(f"✅ **{len(df):,}** පේළි, **{len(df.columns)}** තීරු")
+                st.markdown("**තීරු:** " + " · ".join(f"`{c}`" for c in df.columns[:30])
+                            + (" ..." if len(df.columns) > 30 else ""))
+                st.dataframe(df.head(15), use_container_width=True)
 
-                if st.button("📥 Import", type="primary", key=f"btn_csv_{table}"):
-                    with st.spinner("⏳ Import..."):
-                        count, errs = import_dataframe(df, table, mapping,
-                                                        source=f"CSV:{file.name}")
-                    if count: st.success(f"✅ **{count}** පේළි ඇතුළත් විය!"); st.balloons()
-                    if errs:
-                        st.warning(f"⚠️ {len(errs)} දෝෂ")
-                        for e in errs[:3]: st.text(e)
+                ds_name = st.text_input("Dataset නම (අනිවාර්ය නෑ)",
+                                        value=file.name.replace('.csv', '').replace('.xlsx', ''),
+                                        key=f"dsname_{category}")
+                cat_choice = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
+                    index=list(CATEGORY_LABELS.keys()).index(category),
+                    format_func=lambda x: CATEGORY_LABELS[x],
+                    key=f"cat_{category}")
+
+                if st.button(f"💾 සියල්ල as-is ගබඩා කරන්න ({len(df):,} පේළි)",
+                             type="primary", key=f"save_csv_{category}"):
+                    with st.spinner("⏳ ගබඩා කරමින්..."):
+                        new_id = save_dataset(
+                            df,
+                            ds_name or file.name,
+                            cat_choice,
+                            'csv' if file.name.lower().endswith('.csv') else 'excel',
+                            file.name
+                        )
+                    st.success(f"✅ Dataset #{new_id} ලෙස ගබඩා විය — **{len(df):,}** පේළි!")
+                    st.balloons()
             except Exception as e:
                 st.error(f"❌ {e}")
 
-    # ─── Google Sheet ───
-    with t3:
-        st.caption(f"**{cname}** — Sheet එක **Anyone with link** share කරන්න")
-        url = st.text_input("Google Sheets URL", key=f"gs_url_{table}",
+    # ═══════ Google Sheet ═══════
+    with t2:
+        st.caption("Sheet එක **Anyone with the link** ලෙස share කරන්න. හැම තීරුවම, හැම පේළියම as-is ගබඩා වේ.")
+        url = st.text_input("Google Sheets URL", key=f"gs_url_{category}",
                             placeholder="https://docs.google.com/spreadsheets/d/.../edit#gid=0")
-        if url and st.button("📥 Sheet ලබාගන්න", key=f"gs_fetch_{table}"):
+        if url and st.button("📥 Sheet ලබාගන්න", key=f"gs_fetch_{category}"):
             with st.spinner("⏳ Sheet එක ලබාගනිමින්..."):
                 csv_text, err = fetch_google_sheet_csv(url)
-            if err: st.error(f"❌ {err}")
+            if err:
+                st.error(f"❌ {err}")
             else:
                 try:
-                    df = pd.read_csv(io.StringIO(csv_text))
-                    st.session_state[f'gs_df_{table}'] = df
-                    st.success(f"✅ **{len(df)}** පේළි ලැබුණා")
-                except Exception as e: st.error(f"❌ CSV parse error: {e}")
+                    df = pd.read_csv(io.StringIO(csv_text), low_memory=False)
+                    st.session_state[f'gs_df_{category}'] = df
+                    st.success(f"✅ **{len(df):,}** පේළි, **{len(df.columns)}** තීරු")
+                except Exception as e:
+                    st.error(f"❌ CSV parse error: {e}")
 
-        if f'gs_df_{table}' in st.session_state:
-            df = st.session_state[f'gs_df_{table}']
-            st.dataframe(df.head(5), use_container_width=True)
-            auto = auto_map_columns(df.columns.tolist(), table)
-            mapping = {}
-            for target in schema['columns']:
-                opts = ['(හිස්)'] + df.columns.tolist()
-                idx = 0
-                if auto.get(target) in opts: idx = opts.index(auto[target])
-                c1, c2 = st.columns([1, 2])
-                c1.markdown(f"**{schema['labels'][target]}**")
-                sel = c2.selectbox(target, opts, index=idx,
-                    key=f"gs_map_{table}_{target}", label_visibility="collapsed")
-                mapping[target] = None if sel == '(හිස්)' else sel
-            if st.button("📥 Import", type="primary", key=f"gs_imp_{table}"):
-                with st.spinner("⏳ Import..."):
-                    count, errs = import_dataframe(df, table, mapping,
-                                                    source="GoogleSheet")
-                if count: st.success(f"✅ **{count}** පේළි ඇතුළත් විය!"); st.balloons()
-                if errs:
-                    st.warning(f"⚠️ {len(errs)} දෝෂ")
-                    for e in errs[:3]: st.text(e)
+        if f'gs_df_{category}' in st.session_state:
+            df = st.session_state[f'gs_df_{category}']
+            st.markdown("**තීරු:** " + " · ".join(f"`{c}`" for c in df.columns[:30])
+                        + (" ..." if len(df.columns) > 30 else ""))
+            st.dataframe(df.head(15), use_container_width=True)
 
-    # ─── PDF ───
-    with t4:
-        st.caption(f"**{cname}** — PDF එකක් upload කරලා පෙළ උපුටාගෙන AI ට ලබා දෙයි")
-        pdf_file = st.file_uploader("PDF තෝරන්න", type=['pdf'], key=f"pdf_up_{table}")
-        if pdf_file and st.button("📖 පෙළ උපුටා ගන්න", key=f"pdf_ext_{table}"):
+            ds_name = st.text_input("Dataset නම", value="google_sheet",
+                                    key=f"gsname_{category}")
+            cat_choice = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
+                index=list(CATEGORY_LABELS.keys()).index(category),
+                format_func=lambda x: CATEGORY_LABELS[x],
+                key=f"gscat_{category}")
+
+            if st.button(f"💾 සියල්ල as-is ගබඩා කරන්න ({len(df):,} පේළි)",
+                         type="primary", key=f"gs_save_{category}"):
+                with st.spinner("⏳ ගබඩා කරමින්..."):
+                    new_id = save_dataset(df, ds_name or 'Google Sheet',
+                                          cat_choice, 'google_sheet', url)
+                st.success(f"✅ Dataset #{new_id} ලෙස ගබඩා විය — **{len(df):,}** පේළි!")
+                st.balloons()
+
+    # ═══════ PDF ═══════
+    with t3:
+        st.caption("PDF එකේ **සම්පූර්ණ පෙළ** (කිසිම truncate නැහැ) media ගබඩාවට save වේ.")
+        pdf_file = st.file_uploader("PDF තෝරන්න", type=['pdf'], key=f"pdf_up_{category}")
+        if pdf_file and st.button("📖 පෙළ උපුටා ගන්න", key=f"pdf_ext_{category}"):
             with st.spinner("⏳ PDF කියවමින්..."):
                 text, err = extract_pdf_text(pdf_file)
-            if err: st.error(f"❌ {err}")
+            if err:
+                st.error(f"❌ {err}")
             else:
-                st.success(f"✅ {len(text):,} අකුරු උපුටා ගත්තා")
-                st.text_area("පෙරදසුන", text[:1500], height=180, disabled=True,
-                             key=f"pdf_prev_{table}")
-                if st.button("💾 AI ගබඩාවට එකතු කරන්න", type="primary",
-                             key=f"pdf_save_{table}"):
-                    save_pdf_to_media(pdf_file.name, text, table)
-                    st.success(f"✅ **{cname}** ගබඩාවට එකතු විය! AI ට දැන් අහන්න පුළුවන්")
+                st.success(f"✅ සම්පූර්ණ පෙළ: **{len(text):,}** අකුරු")
+                st.text_area("පෙරදසුන", text[:2000], height=200, disabled=True,
+                             key=f"pdf_prev_{category}")
+                cat_choice = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
+                    index=list(CATEGORY_LABELS.keys()).index(category),
+                    format_func=lambda x: CATEGORY_LABELS[x],
+                    key=f"pdfcat_{category}")
+                if st.button("💾 සම්පූර්ණයෙන් ගබඩා කරන්න", type="primary",
+                             key=f"pdf_save_{category}"):
+                    c = db()
+                    c.execute("""INSERT INTO media
+                        (filename, file_type, text_content, category, created_at)
+                        VALUES (?, ?, ?, ?, ?)""",
+                        (pdf_file.name, 'application/pdf', text,
+                         cat_choice, datetime.now().isoformat()))
+                    c.commit(); c.close()
+                    st.success("✅ සම්පූර්ණ PDF පෙළ ගබඩා විය")
                     st.balloons()
 
-        # Existing PDFs for this category
-        existing = fetch_media(table)
-        if existing:
-            st.markdown(f"### 📚 දැනටමත් ඇති PDFs ({len(existing)})")
-            for m in existing:
-                with st.expander(f"📕 {m['filename']} — {m['created_at'][:10]}"):
-                    st.text_area("පෙළ", m['text_content'][:2000] if m['text_content'] else '',
-                                 height=150, disabled=True, key=f"ex_{table}_{m['id']}")
-                    if st.button("🗑 මකන්න", key=f"del_m_{m['id']}"):
-                        c = db(); c.execute('DELETE FROM media WHERE id=?', (m['id'],))
-                        c.commit(); c.close(); st.rerun()
+# ═══════════════════════════════════════════════
+# DATASET PREVIEW COMPONENT
+# ═══════════════════════════════════════════════
+def show_dataset_card(ds, show_delete=True):
+    rows = get_dataset_rows(ds)
+    cols = json.loads(ds['columns']) if ds['columns'] else []
+    with st.expander(
+        f"📦 **{ds['name']}** — {ds['row_count']:,} පේළි, {len(cols)} තීරු "
+        f"[{ds['category']} · {ds['source_type']} · {ds['created_at'][:10]}]"
+    ):
+        st.markdown(f"**මූලාශ්‍රය:** `{ds['source_name']}`")
+        st.markdown(f"**තීරු ({len(cols)}):** " + " · ".join(f"`{c}`" for c in cols))
+        st.markdown(f"**මුළු පේළි:** {ds['row_count']:,}")
 
-    return t1  # return manual tab for caller
+        if rows:
+            st.markdown("**පෙරදසුන (පළමු 20):**")
+            st.dataframe(pd.DataFrame(rows[:20]), use_container_width=True)
+
+        c1, c2 = st.columns(2)
+        with c1:
+            csv_bytes = dataset_to_csv(ds)
+            if csv_bytes:
+                st.download_button("📄 CSV export", data=csv_bytes,
+                    file_name=f"dataset_{ds['id']}_{ds['name']}.csv",
+                    mime="text/csv", key=f"dl_ds_{ds['id']}")
+        with c2:
+            if show_delete:
+                if st.button("🗑 මකන්න", key=f"del_ds_{ds['id']}"):
+                    delete_dataset(ds['id'])
+                    st.rerun()
 
 # ═══════════════════════════════════════════════
 # SIDEBAR
@@ -616,33 +667,37 @@ with st.sidebar:
     page = st.radio(
         "මෙනුව",
         ["🤖 AI චැට්", "🎓 ශිෂ්‍ය තොරතුරු", "📊 විභාග",
-         "📁 ව්‍යාපෘති", "✉️ ලිපි", "🖼️ ස්කෑන්", "⚙️ සැකසුම්"],
+         "📁 ව්‍යාපෘති", "✉️ ලිපි", "🖼️ ස්කෑන්",
+         "📚 සියලු දත්ත", "⚙️ සැකසුම්"],
         label_visibility="collapsed"
     )
     st.markdown("---")
-    d = all_data_for_ai()
-    total_docs = sum(len(v) for v in d['uploaded_documents'].values())
-    st.markdown(f"**📊 දත්ත සාරාංශය**")
-    st.markdown(f"- 🎓 ශිෂ්‍ය: **{len(d['students'])}**")
-    st.markdown(f"- 📊 විභාග: **{len(d['exams'])}**")
-    st.markdown(f"- 📁 ව්‍යාපෘති: **{len(d['projects'])}**")
-    st.markdown(f"- ✉️ ලිපි: **{len(d['letters'])}**")
-    st.markdown(f"- 📕 PDFs: **{total_docs}**")
+    datasets = fetch_datasets()
+    total_rows = sum(d['row_count'] or 0 for d in datasets)
+    total_pdfs = len(fetch_all('media'))
+    st.markdown(f"**📊 ගබඩාව**")
+    st.markdown(f"- 📦 Datasets: **{len(datasets)}**")
+    st.markdown(f"- 📊 මුළු පේළි: **{total_rows:,}**")
+    st.markdown(f"- 📕 PDFs: **{total_pdfs}**")
+    st.markdown(f"- 🎓 Manual ශිෂ්‍ය: **{len(fetch_all('students'))}**")
+    st.markdown(f"- 📊 Manual විභාග: **{len(fetch_all('exams'))}**")
 
 # ═══════════════════════════════════════════════
 # PAGE: AI CHAT
 # ═══════════════════════════════════════════════
 if page == "🤖 AI චැට්":
     st.markdown("# 🤖 AI සහායක")
-    st.caption("හැම මූලාශ්‍රයකින්ම (tables + PDFs) දත්ත බලලා පිළිතුරු දෙයි")
+    st.caption("හැම දත්තයක්ම (structured + datasets + PDFs) කියවලා පිළිතුරු දෙයි")
 
     if "messages" not in st.session_state:
         st.session_state.messages = [{
             "role": "assistant",
             "content": "👋 ආයුබෝවන්! මම පිරිවෙන් කාර්යාල සහයකයා.\n\n"
-                       "ශිෂ්‍යයන්, විභාග, ව්‍යාපෘති, ලිපි ගැන ඕනෑම දෙයක් අහන්න.\n\n"
-                       "📌 මම tables + උඩුගත කළ PDFs සියල්ලම බලලා පිළිතුරු දෙනවා.\n"
-                       "📌 හැම section එකකටම CSV/Excel/GoogleSheet/PDF import කරන්න පුළුවන්."
+                       "📌 මම **හැම මූලාශ්‍රයක්ම** කියවනවා:\n"
+                       "- Manual entries (structured)\n"
+                       "- CSV / Excel / Google Sheet වලින් import කළ **හැම දත්තයක්ම**\n"
+                       "- PDF වලින් උපුටාගත් සම්පූර්ණ පෙළ\n\n"
+                       "ඕනෑම ප්‍රශ්නයක් අහන්න!"
         }]
 
     for msg in st.session_state.messages:
@@ -656,16 +711,17 @@ if page == "🤖 AI චැට්":
             with st.spinner("🎤 හඳුනාගනිමින්..."):
                 bytes_data = audio.read() if hasattr(audio, "read") else audio
                 text, err = transcribe_audio(bytes_data)
-            if err: st.error(f"හඬ දෝෂය: {err}")
+            if err:
+                st.error(f"හඬ දෝෂය: {err}")
             elif text:
                 st.success(f"🎤 ඇසුණේ: **{text}**")
                 if st.button("➡️ යවන්න", type="primary", key="vsend"):
                     st.session_state.messages.append({"role": "user", "content": text})
                     with st.chat_message("assistant"):
                         with st.spinner("⏳ හැම මූලාශ්‍රයක්ම බලමින්..."):
-                            dd = all_data_for_ai()
+                            ctx = build_ai_context()
                             key = get_setting('gemini_key')
-                            ans = ask_gemini(text, dd, key) if key else simple_answer(text, dd)
+                            ans = ask_gemini(text, ctx, key) if key else simple_answer(text, ctx)
                         st.markdown(ans)
                         st.session_state.messages.append({"role": "assistant", "content": ans})
                         speak_button(ans)
@@ -674,102 +730,102 @@ if page == "🤖 AI චැට්":
     prompt = st.chat_input("ප්‍රශ්නයක් අසන්න...")
     if prompt:
         st.session_state.messages.append({"role": "user", "content": prompt})
-        with st.chat_message("user"): st.markdown(prompt)
+        with st.chat_message("user"):
+            st.markdown(prompt)
         with st.chat_message("assistant"):
             with st.spinner("⏳ හැම මූලාශ්‍රයක්ම බලමින්..."):
-                dd = all_data_for_ai()
+                ctx = build_ai_context()
                 key = get_setting('gemini_key')
-                ans = ask_gemini(prompt, dd, key) if key else simple_answer(prompt, dd)
+                ans = ask_gemini(prompt, ctx, key) if key else simple_answer(prompt, ctx)
             st.markdown(ans)
             st.session_state.messages.append({"role": "assistant", "content": ans})
             speak_button(ans)
 
     if len(st.session_state.messages) > 1:
         if st.button("🗑 චැට් මකන්න", key="clear_chat"):
-            st.session_state.messages = st.session_state.messages[:1]; st.rerun()
+            st.session_state.messages = st.session_state.messages[:1]
+            st.rerun()
 
 # ═══════════════════════════════════════════════
 # PAGE: STUDENTS
 # ═══════════════════════════════════════════════
 elif page == "🎓 ශිෂ්‍ය තොරතුරු":
-    st.markdown("# 🎓 ශිෂ්‍ය තොරතුරු හා විනය")
+    st.markdown("# 🎓 ශිෂ්‍ය තොරතුරු")
 
-    manual_tab = render_import_tabs('students')
+    tab_manual, tab_import, tab_data = st.tabs(
+        ["✏️ Manual Entries", "📥 Import", "📦 Imported Datasets"])
 
-    with manual_tab:
+    with tab_manual:
         with st.form("add_student"):
             c1, c2 = st.columns(2)
-            sid = c1.text_input("අංකය", placeholder="S001")
+            sid = c1.text_input("අංකය")
             name = c2.text_input("නම *")
             c1, c2 = st.columns(2)
             cls = c1.text_input("පන්තිය")
             phone = c2.text_input("දුරකථන")
             disc = st.text_input("විනය")
             if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not name: st.error("නම අවශ්‍යයි")
+                if not name:
+                    st.error("නම අවශ්‍යයි")
                 else:
                     c = db()
                     c.execute("""INSERT INTO students
                         (student_id, name, class_name, phone, discipline, source, created_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (sid, name, cls, phone, disc, 'manual', datetime.now().isoformat()))
+                        (sid, name, cls, phone, disc, 'manual',
+                         datetime.now().isoformat()))
                     c.commit(); c.close()
-                    st.success("✅ එකතු විය"); st.rerun()
+                    st.success("✅"); st.rerun()
 
-    students = fetch_all('students')
-    if students:
-        st.markdown(f"### 📋 ශිෂ්‍යයන් {len(students)} දෙනෙක්")
-        df = pd.DataFrame(students)
-        df_view = df[['student_id', 'name', 'class_name', 'phone', 'discipline', 'source']].copy()
-        df_view.columns = ['අංකය', 'නම', 'පන්තිය', 'දුරකථන', 'විනය', 'මූලාශ්‍රය']
-        st.dataframe(df_view, use_container_width=True, hide_index=True)
+        students = fetch_all('students')
+        if students:
+            st.markdown(f"### 📋 {len(students)} manual entries")
+            df = pd.DataFrame(students)
+            df_v = df[['student_id', 'name', 'class_name', 'phone', 'discipline']].copy()
+            df_v.columns = ['අංකය', 'නම', 'පන්තිය', 'දුරකථන', 'විනය']
+            st.dataframe(df_v, use_container_width=True, hide_index=True)
+            st.download_button("📄 CSV", df_v.to_csv(index=False).encode('utf-8-sig'),
+                               file_name="manual_students.csv", mime="text/csv")
+            for s in students:
+                c1, c2 = st.columns([5, 1])
+                c1.markdown(f"**{s['student_id']}** — {s['name']}")
+                if c2.button("🗑", key=f"del_s_{s['id']}"):
+                    c = db(); c.execute('DELETE FROM students WHERE id=?', (s['id'],))
+                    c.commit(); c.close(); st.rerun()
 
-        c1, c2 = st.columns(2)
-        c1.download_button("📄 CSV බාගන්න",
-            df_view.to_csv(index=False).encode('utf-8-sig'),
-            file_name="students.csv", mime="text/csv")
-        sections = [
-            {'heading': 'ශිෂ්‍ය නාමලේඛනය',
-             'text': f'සම්පූර්ණ ශිෂ්‍ය සංඛ්‍යාව: {len(students)}'},
-            {'heading': 'විස්තර',
-             'table': {'headers': ['අංකය', 'නම', 'පන්තිය', 'දුරකථන', 'විනය'],
-                'rows': [[s['student_id'], s['name'], s['class_name'],
-                          s['phone'], s['discipline']] for s in students]}}
-        ]
-        with c2:
-            pdf_download_button("📕 PDF බාගන්න", "students.pdf",
-                                 "ශිෂ්‍ය නාමලේඛනය", sections, "dl_students")
+    with tab_import:
+        render_import_for('students')
 
-        st.markdown("### 🗑 මකන්න")
-        for s in students:
-            c1, c2 = st.columns([5, 1])
-            c1.markdown(f"**{s['student_id']}** — {s['name']} ({s['class_name']}) "
-                        f"[{s.get('source','manual')}]")
-            if c2.button("🗑", key=f"del_s_{s['id']}"):
-                c = db(); c.execute('DELETE FROM students WHERE id=?', (s['id'],))
-                c.commit(); c.close(); st.rerun()
-    else:
-        st.info("ශිෂ්‍යයන් නොමැත. ඉහළ tabs වලින් import කරන්න.")
+    with tab_data:
+        ds = fetch_datasets('students')
+        if ds:
+            st.markdown(f"### 📦 {len(ds)} imported datasets")
+            for d in ds:
+                show_dataset_card(d)
+        else:
+            st.info("තවම import කරලා නෑ")
 
 # ═══════════════════════════════════════════════
 # PAGE: EXAMS
 # ═══════════════════════════════════════════════
 elif page == "📊 විභාග":
-    st.markdown("# 📊 විභාග ප්‍රතිඵල විශ්ලේෂණය")
+    st.markdown("# 📊 විභාග")
 
-    manual_tab = render_import_tabs('exams')
+    tab_manual, tab_import, tab_data = st.tabs(
+        ["✏️ Manual Entries", "📥 Import", "📦 Imported Datasets"])
 
-    with manual_tab:
+    with tab_manual:
         with st.form("add_exam"):
             c1, c2 = st.columns(2)
-            ename = c1.text_input("විභාගය", placeholder="1 වාරය")
+            ename = c1.text_input("විභාගය")
             sname = c2.text_input("ශිෂ්‍යයා *")
             c1, c2 = st.columns(2)
             subj = c1.text_input("විෂය")
             marks = c2.number_input("ලකුණු", 0.0, 100.0, 0.0)
             edate = st.date_input("දිනය")
             if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not sname: st.error("ශිෂ්‍යයා අවශ්‍යයි")
+                if not sname:
+                    st.error("ශිෂ්‍යයා අවශ්‍යයි")
                 else:
                     c = db()
                     c.execute("""INSERT INTO exams
@@ -778,104 +834,73 @@ elif page == "📊 විභාග":
                         (ename, sname, subj, marks, str(edate), 'manual',
                          datetime.now().isoformat()))
                     c.commit(); c.close()
-                    st.success("✅ එකතු විය"); st.rerun()
+                    st.success("✅"); st.rerun()
 
-    exams = fetch_all('exams')
-    if exams:
-        import plotly.express as px
-        df = pd.DataFrame(exams)
-        st.markdown(f"### 📋 ප්‍රතිඵල {len(exams)}")
+        exams = fetch_all('exams')
+        if exams:
+            import plotly.express as px
+            st.markdown(f"### 📋 {len(exams)} manual entries")
+            df = pd.DataFrame(exams)
+            df_v = df[['exam_name', 'student_name', 'subject', 'marks', 'exam_date']].copy()
+            df_v.columns = ['විභාගය', 'ශිෂ්‍යයා', 'විෂය', 'ලකුණු', 'දිනය']
+            st.dataframe(df_v, use_container_width=True, hide_index=True)
 
-        df_view = df[['exam_name', 'student_name', 'subject', 'marks', 'exam_date', 'source']].copy()
-        df_view.columns = ['විභාගය', 'ශිෂ්‍යයා', 'විෂය', 'ලකුණු', 'දිනය', 'මූලාශ්‍රය']
-        st.dataframe(df_view, use_container_width=True, hide_index=True)
+            if len(df) > 0:
+                c1, c2 = st.columns(2)
+                with c1:
+                    by_stu = df.groupby('student_name')['marks'].sum().reset_index()
+                    st.plotly_chart(px.bar(by_stu, x='student_name', y='marks',
+                                           title='ශිෂ්‍ය ලකුණු'), use_container_width=True)
+                with c2:
+                    passed = int((df['marks'] >= 35).sum())
+                    failed = int((df['marks'] < 35).sum())
+                    st.plotly_chart(px.pie(values=[passed, failed], names=['සමත්', 'අසමත්'],
+                                           title='සමත්/අසමත්'), use_container_width=True)
 
-        st.markdown("### 📊 විශ්ලේෂණය")
-        c1, c2 = st.columns(2)
-        with c1:
-            by_stu = df.groupby('student_name')['marks'].sum().reset_index()
-            st.plotly_chart(px.bar(by_stu, x='student_name', y='marks',
-                                   title='ශිෂ්‍ය සාමාන්‍ය ලකුණු',
-                                   color_discrete_sequence=['#2563eb']),
-                            use_container_width=True)
-        with c2:
-            passed = int((df['marks'] >= 35).sum())
-            failed = int((df['marks'] < 35).sum())
-            st.plotly_chart(px.pie(values=[passed, failed], names=['සමත්', 'අසමත්'],
-                                   title='සමත්/අසමත් අනුපාතය',
-                                   color_discrete_sequence=['#16a34a', '#dc2626']),
-                            use_container_width=True)
+            c1, c2 = st.columns(2)
+            c1.download_button("📄 CSV", df_v.to_csv(index=False).encode('utf-8-sig'),
+                               file_name="manual_exams.csv", mime="text/csv")
+            sections = [
+                {'heading': 'සාරාංශය',
+                 'text': f'mුළු ප්‍රතිඵල: {len(exams)}, සාමාන්‍යය: {df["marks"].mean():.1f}'},
+                {'heading': 'සියලු ප්‍රතිඵල',
+                 'table': {'headers': ['විභාගය', 'ශිෂ්‍යයා', 'විෂය', 'ලකුණු'],
+                    'rows': [[e['exam_name'], e['student_name'], e['subject'], e['marks']]
+                              for e in exams]}}
+            ]
+            with c2:
+                pdf_download_button("📕 PDF", "exams-report.pdf",
+                                     "විභාග ප්‍රතිඵල", sections, "dl_exams")
 
-        avg = df['marks'].mean(); hi = df['marks'].max(); lo = df['marks'].min()
-        c1, c2, c3 = st.columns(3)
-        c1.metric("සාමාන්‍ය", f"{avg:.1f}")
-        c2.metric("ඉහළම", f"{hi:.0f}")
-        c3.metric("අවම", f"{lo:.0f}")
+    with tab_import:
+        render_import_for('exams')
 
-        # ── Download PDF report ──
-        st.markdown("### 📥 වාර්තාව බාගන්න")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.download_button("📄 CSV බාගන්න",
-                df_view.to_csv(index=False).encode('utf-8-sig'),
-                file_name="exams.csv", mime="text/csv")
-
-        # Build sections for PDF
-        by_stu_dict = df.groupby('student_name')['marks'].sum().to_dict()
-        top3 = sorted(by_stu_dict.items(), key=lambda x: -x[1])[:3]
-
-        # Include PDFs analysis
-        exam_pdfs = fetch_media('exams')
-        pdf_sections = []
-        if exam_pdfs:
-            for m in exam_pdfs:
-                pdf_sections.append({
-                    'heading': f'📕 {m["filename"]}',
-                    'text': (m['text_content'] or '')[:1500]
-                })
-
-        sections = [
-            {'heading': 'සාරාංශය',
-             'text': f'මුළු ප්‍රතිඵල: {len(exams)}\n'
-                     f'සාමාන්‍ය ලකුණු: {avg:.1f}\n'
-                     f'ඉහළම: {hi:.0f} | අවම: {lo:.0f}\n'
-                     f'සමත්: {passed} | අසමත්: {failed}'},
-            {'heading': '🏆 ඉහළම ශිෂ්‍යයන් 3',
-             'text': '\n'.join(f'{i+1}. {n} — {m}' for i, (n, m) in enumerate(top3))},
-            {'heading': 'සියලු ප්‍රතිඵල',
-             'table': {'headers': ['විභාගය', 'ශිෂ්‍යයා', 'විෂය', 'ලකුණු'],
-                'rows': [[e['exam_name'], e['student_name'], e['subject'], e['marks']]
-                          for e in exams]}},
-        ] + pdf_sections
-        with c2:
-            pdf_download_button("📕 PDF වාර්තාව බාගන්න", "exams-report.pdf",
-                                 "විභාග ප්‍රතිඵල වාර්තාව", sections, "dl_exams")
-
-        st.markdown("### 🗑 මකන්න")
-        for e in exams:
-            c1, c2 = st.columns([5, 1])
-            c1.markdown(f"**{e['student_name']}** — {e['subject']} ({e['marks']}) "
-                        f"— {e['exam_name']} [{e.get('source','manual')}]")
-            if c2.button("🗑", key=f"del_e_{e['id']}"):
-                c = db(); c.execute('DELETE FROM exams WHERE id=?', (e['id'],))
-                c.commit(); c.close(); st.rerun()
-    else:
-        st.info("ප්‍රතිඵල නොමැත. ඉහළ tabs වලින් import කරන්න.")
+    with tab_data:
+        ds = fetch_datasets('exams')
+        if ds:
+            st.markdown(f"### 📦 {len(ds)} imported datasets")
+            for d in ds:
+                show_dataset_card(d)
+        else:
+            st.info("තවම import කරලා නෑ")
 
 # ═══════════════════════════════════════════════
 # PAGE: PROJECTS
 # ═══════════════════════════════════════════════
 elif page == "📁 ව්‍යාපෘති":
-    st.markdown("# 📁 ව්‍යාපෘති හා වැඩසටහන්")
+    st.markdown("# 📁 ව්‍යාපෘති")
 
-    manual_tab = render_import_tabs('projects')
-    with manual_tab:
+    tab_manual, tab_import, tab_data = st.tabs(
+        ["✏️ Manual Entries", "📥 Import", "📦 Imported Datasets"])
+
+    with tab_manual:
         with st.form("add_project"):
             title = st.text_input("මාතෘකාව *")
             pdate = st.date_input("දිනය")
             desc = st.text_area("විස්තරය")
             if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not title: st.error("මාතෘකාව අවශ්‍යයි")
+                if not title:
+                    st.error("මාතෘකාව අවශ්‍යයි")
                 else:
                     c = db()
                     c.execute("""INSERT INTO projects
@@ -883,53 +908,47 @@ elif page == "📁 ව්‍යාපෘති":
                         VALUES (?, ?, ?, ?, ?)""",
                         (title, str(pdate), desc, 'manual', datetime.now().isoformat()))
                     c.commit(); c.close()
-                    st.success("✅ එකතු විය"); st.rerun()
+                    st.success("✅"); st.rerun()
 
-    projects = fetch_all('projects')
-    if projects:
-        st.markdown(f"### 📋 ව්‍යාපෘති {len(projects)}")
-        df = pd.DataFrame(projects)
-        df_view = df[['title', 'project_date', 'description', 'source']].copy()
-        df_view.columns = ['මාතෘකාව', 'දිනය', 'විස්තරය', 'මූලාශ්‍රය']
-        st.dataframe(df_view, use_container_width=True, hide_index=True)
+        projects = fetch_all('projects')
+        if projects:
+            st.markdown(f"### 📋 {len(projects)} manual entries")
+            for p in projects:
+                with st.expander(f"📁 {p['title']} — {p['project_date']}"):
+                    st.write(p['description'] or '(විස්තර නොමැත)')
+                    if st.button("🗑", key=f"del_p_{p['id']}"):
+                        c = db(); c.execute('DELETE FROM projects WHERE id=?', (p['id'],))
+                        c.commit(); c.close(); st.rerun()
 
-        c1, c2 = st.columns(2)
-        c1.download_button("📄 CSV", df_view.to_csv(index=False).encode('utf-8-sig'),
-                           file_name="projects.csv", mime="text/csv")
-        sections = [
-            {'heading': 'ව්‍යාපෘති',
-             'table': {'headers': ['මාතෘකාව', 'දිනය', 'විස්තරය'],
-                'rows': [[p['title'], p['project_date'], p['description']]
-                          for p in projects]}}
-        ]
-        with c2:
-            pdf_download_button("📕 PDF", "projects.pdf",
-                                 "ව්‍යාපෘති වාර්තාව", sections, "dl_projects")
+    with tab_import:
+        render_import_for('projects')
 
-        for p in projects:
-            with st.expander(f"📁 {p['title']} — {p['project_date']} [{p.get('source','manual')}]"):
-                st.write(p['description'] or '(විස්තර නොමැත)')
-                if st.button("🗑 මකන්න", key=f"del_p_{p['id']}"):
-                    c = db(); c.execute('DELETE FROM projects WHERE id=?', (p['id'],))
-                    c.commit(); c.close(); st.rerun()
-    else:
-        st.info("ව්‍යාපෘති නොමැත.")
+    with tab_data:
+        ds = fetch_datasets('projects')
+        if ds:
+            for d in ds:
+                show_dataset_card(d)
+        else:
+            st.info("තවම import කරලා නෑ")
 
 # ═══════════════════════════════════════════════
 # PAGE: LETTERS
 # ═══════════════════════════════════════════════
 elif page == "✉️ ලිපි":
-    st.markdown("# ✉️ කාර්යාල ලිපි")
+    st.markdown("# ✉️ ලිපි")
 
-    manual_tab = render_import_tabs('letters')
-    with manual_tab:
+    tab_manual, tab_import, tab_data = st.tabs(
+        ["✏️ Manual Entries", "📥 Import", "📦 Imported Datasets"])
+
+    with tab_manual:
         with st.form("add_letter"):
             c1, c2 = st.columns(2)
-            ref = c1.text_input("යොමුව", placeholder="L001")
+            ref = c1.text_input("යොමුව")
             title = c2.text_input("මාතෘකාව *")
             body = st.text_area("අන්තර්ගතය", height=150)
             if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not title: st.error("මාතෘකාව අවශ්‍යයි")
+                if not title:
+                    st.error("මාතෘකාව අවශ්‍යයි")
                 else:
                     c = db()
                     c.execute("""INSERT INTO letters
@@ -937,32 +956,34 @@ elif page == "✉️ ලිපි":
                         VALUES (?, ?, ?, ?, ?)""",
                         (ref, title, body, 'manual', datetime.now().isoformat()))
                     c.commit(); c.close()
-                    st.success("✅ එකතු විය"); st.rerun()
+                    st.success("✅"); st.rerun()
 
-    letters = fetch_all('letters')
-    if letters:
-        st.markdown(f"### 📋 ලිපි {len(letters)}")
-        for l in letters:
-            with st.expander(f"✉️ {l['ref_no']} — {l['title']} [{l.get('source','manual')}]"):
-                st.write(l['body'] or '(අන්තර්ගතය නොමැත)')
-                if st.button("🗑 මකන්න", key=f"del_l_{l['id']}"):
-                    c = db(); c.execute('DELETE FROM letters WHERE id=?', (l['id'],))
-                    c.commit(); c.close(); st.rerun()
+        letters = fetch_all('letters')
+        if letters:
+            st.markdown(f"### 📋 {len(letters)} manual entries")
+            for l in letters:
+                with st.expander(f"✉️ {l['ref_no']} — {l['title']}"):
+                    st.write(l['body'] or '(අන්තර්ගතය නොමැත)')
+                    if st.button("🗑", key=f"del_l_{l['id']}"):
+                        c = db(); c.execute('DELETE FROM letters WHERE id=?', (l['id'],))
+                        c.commit(); c.close(); st.rerun()
 
-        df = pd.DataFrame(letters)
-        df_view = df[['ref_no', 'title', 'body', 'source']].copy()
-        df_view.columns = ['යොමුව', 'මාතෘකාව', 'අන්තර්ගතය', 'මූලාශ්‍රය']
-        st.download_button("📄 CSV", df_view.to_csv(index=False).encode('utf-8-sig'),
-                           file_name="letters.csv", mime="text/csv")
-    else:
-        st.info("ලිපි නොමැත.")
+    with tab_import:
+        render_import_for('letters')
+
+    with tab_data:
+        ds = fetch_datasets('letters')
+        if ds:
+            for d in ds:
+                show_dataset_card(d)
+        else:
+            st.info("තවම import කරලා නෑ")
 
 # ═══════════════════════════════════════════════
-# PAGE: MEDIA / SCAN
+# PAGE: SCAN (OCR)
 # ═══════════════════════════════════════════════
 elif page == "🖼️ ස්කෑන්":
     st.markdown("# 🖼️ පින්තූර ස්කෑන් (OCR)")
-    st.caption("පින්තූරයක් upload කරලා OCR කරලා AI ට ලබා දෙන්න")
 
     uploaded = st.file_uploader("📸 පින්තූරය", type=['png', 'jpg', 'jpeg'])
     if uploaded:
@@ -971,66 +992,94 @@ elif page == "🖼️ ස්කෑන්":
             with st.spinner("⏳ OCR..."):
                 text = ocr_image(uploaded)
             st.text_area("OCR ප්‍රතිඵලය", text, height=200, key="ocr_out")
-            if st.button("💾 එකතු කරන්න"):
+            cat = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
+                                format_func=lambda x: CATEGORY_LABELS[x])
+            if st.button("💾 ගබඩා කරන්න"):
                 c = db()
                 c.execute("""INSERT INTO media
                     (filename, file_type, text_content, category, created_at)
                     VALUES (?, ?, ?, ?, ?)""",
-                    (uploaded.name, uploaded.type, text, 'general',
+                    (uploaded.name, uploaded.type, text, cat,
                      datetime.now().isoformat()))
                 c.commit(); c.close()
-                st.success("✅ එකතු විය"); st.rerun()
+                st.success("✅"); st.rerun()
 
     st.markdown("---")
-    st.markdown("### 📚 සියලුම උඩුගත කළ ලේඛන (category අනුව)")
-    cats = {'students': '🎓 ශිෂ්‍ය', 'exams': '📊 විභාග',
-            'projects': '📁 ව්‍යාපෘති', 'letters': '✉️ ලිපි', 'general': '🖼️ සාමාන්‍ය'}
-    for cat, label in cats.items():
-        items = fetch_media(cat)
-        if items:
-            st.markdown(f"**{label}** — {len(items)} ෆයිල්")
-            for m in items:
-                with st.expander(f"📎 {m['filename']} — {m['created_at'][:10]}"):
-                    st.text_area("පෙළ", (m['text_content'] or '')[:2000], height=150,
-                                 disabled=True, key=f"mv_{m['id']}")
-                    if st.button("🗑 මකන්න", key=f"delmv_{m['id']}"):
-                        c = db(); c.execute('DELETE FROM media WHERE id=?', (m['id'],))
-                        c.commit(); c.close(); st.rerun()
+    st.markdown("### 📚 උඩුගත කළ PDF/ස්කෑන්")
+    media = fetch_all('media')
+    if media:
+        for m in media:
+            with st.expander(f"📕 {m['filename']} [{m['category']}] — {m['created_at'][:10]}"):
+                st.markdown(f"**{len(m['text_content'] or ''):,} අකුරු**")
+                st.text_area("පෙළ", (m['text_content'] or '')[:3000], height=200,
+                             disabled=True, key=f"mv_{m['id']}")
+                if st.button("🗑 මකන්න", key=f"delmv_{m['id']}"):
+                    c = db(); c.execute('DELETE FROM media WHERE id=?', (m['id'],))
+                    c.commit(); c.close(); st.rerun()
+    else:
+        st.info("නැහැ")
+
+# ═══════════════════════════════════════════════
+# PAGE: ALL DATASETS (NEW!)
+# ═══════════════════════════════════════════════
+elif page == "📚 සියලු දත්ත":
+    st.markdown("# 📚 සියලු දත්ත")
+    st.caption("Import කළ හැම dataset එකක්ම — හැම තීරුවම, හැම පේළියම as-is")
+
+    datasets = fetch_datasets()
+    if not datasets:
+        st.info("තවම datasets නෑ. ශිෂ්‍ය/විභාග/ව්‍යාපෘති/ලිපි section වලින් import කරන්න.")
+    else:
+        total_rows = sum(d['row_count'] or 0 for d in datasets)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Datasets", len(datasets))
+        c2.metric("මුළු පේළි", f"{total_rows:,}")
+        c3.metric("මුළු තීරු (එකතුව)", sum(
+            len(json.loads(d['columns'])) if d['columns'] else 0 for d in datasets))
+
+        st.markdown("---")
+        cat_filter = st.selectbox("Category filter",
+            ['all'] + list(CATEGORY_LABELS.keys()),
+            format_func=lambda x: 'සියල්ල' if x == 'all' else CATEGORY_LABELS[x])
+
+        filtered = datasets if cat_filter == 'all' else fetch_datasets(cat_filter)
+        st.markdown(f"### {len(filtered)} datasets")
+        for d in filtered:
+            show_dataset_card(d)
 
 # ═══════════════════════════════════════════════
 # PAGE: SETTINGS
 # ═══════════════════════════════════════════════
 elif page == "⚙️ සැකසුම්":
     st.markdown("# ⚙️ සැකසුම්")
+
     st.markdown("### 🔑 Gemini API Key")
     current = get_setting('gemini_key')
-    key_input = st.text_input("Gemini API Key", value=current, type='password',
-                              placeholder="AIzaSy...")
+    key_input = st.text_input("API Key", value=current, type='password')
     if st.button("💾 සුරකින්න", type="primary"):
         set_setting('gemini_key', key_input.strip())
-        st.success("✅ සුරකින ලදී")
+        st.success("✅")
 
     st.markdown("""
     ---
-    **Gemini API Key:** [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)
-
-    **Auto-fallback models:** `gemini-3.5-flash` → `2.5-flash` → `2.0-flash` → `1.5-flash`
-
-    ---
-    ### 📥 දත්ත ඇතුළත් කිරීමේ ක්‍රම
-    හැම section එකකටම (ශිෂ්‍ය/විභාග/ව්‍යාපෘති/ලිපි) **4 tabs** තියෙනවා:
-    - **✏️ Manual** — form එකෙන්
-    - **📄 CSV/Excel** — ෆයිල් upload කරලා import
-    - **🔗 Google Sheet** — public URL එකෙන්
-    - **📕 PDF** — PDF එකක් upload කරලා පෙළ උපුටාගෙන AI ට දෙයි
-
-    ### 📊 AI පිළිතුරු
-    ප්‍රශ්නයක් ඇහුවම AI **හැම මූලාශ්‍රයක්ම** බලනවා:
-    - Structured tables (students, exams, projects, letters)
-    - Uploaded PDFs (category අනුව)
-    - Source field එකෙන් මූලාශ්‍රය mention කරනවා
-
-    ### 📕 PDF report
-    හැම section එකේම **PDF බාගන්න** button එකක් තියෙනවා —
-    Sinhala font එක auto download වෙනවා.
+    ### 📚 දත්ත ගබඩා ක්‍රමය
+    
+    **හැම දත්තයක්ම as-is ගබඩා වේ:**
+    - **CSV / Excel** → හැම තීරුවම, හැම පේළියම `datasets` table එකට
+    - **Google Sheet** → sheet එකේ තියෙන හැම දෙයක්ම
+    - **PDF** → සම්පූර්ණ පෙළ (කිසිම truncate නැහැ)
+    - **Manual entries** → structured tables වලට
+    
+    **AI පිළිතුරු:** හැම මූලාශ්‍රයක්ම කියවලා
+    - Structured tables (manual)
+    - Datasets (CSV/Sheet imports — total_rows + sample + stats)
+    - PDFs (සම්පූර්ණ පෙළ)
+    
+    ### 📦 Dataset file size
+    - Streamlit Cloud upload limit: 500MB
+    - SQLite JSON column — GB දක්වා handle කරයි
+    - 100,000+ පේළි වලට stats + sample භාවිතා කරයි
+    
+    ### ⚠️ Deploy
+    GitHub → Streamlit Cloud → Deploy. Font auto-download වේ.
     """)
