@@ -1,20 +1,18 @@
-
 """
-📚 පිරිවෙන් කාර්යාල සහයක - AI Tool
+📚 පිරිවෙන් කාර්යාල සහයක - AI Tool (FULLY FIXED)
 ═══════════════════════════════════════════════════════════════
-GitHub + Streamlit Cloud වලට deploy කරන විදිය:
-  1. GitHub repo එකකට app.py + requirements.txt දාන්න
-  2. https://share.streamlit.io → New app → repo select → Deploy
-  3. https://<your-app>.streamlit.app ලැබෙනවා
+Fixes:
+  ✅ Gemini 3.5-flash + auto-fallback to other models
+  ✅ speak_button() — removed invalid `key` parameter
+  ✅ All speak_button calls fixed
 
-Local run:
-  pip install -r requirements.txt
-  streamlit run app.py
+Deploy: GitHub → Streamlit Cloud
+Local:  pip install -r requirements.txt && streamlit run app.py
 ═══════════════════════════════════════════════════════════════
 """
 import streamlit as st
 import streamlit.components.v1 as components
-import sqlite3, os, json, io, random
+import sqlite3, json, io
 from datetime import datetime
 
 # ═══════════════════════════════════════════════
@@ -45,17 +43,6 @@ st.markdown("""
         background: linear-gradient(90deg, #2563eb, #7c3aed);
         -webkit-background-clip: text; background-clip: text;
         -webkit-text-fill-color: transparent; font-weight: 700;
-    }
-    .stat-card {
-        background: white; border: 1px solid #e5e7eb;
-        border-radius: 12px; padding: 16px;
-        box-shadow: 0 1px 3px rgba(0,0,0,.05);
-    }
-    .stat-num {
-        font-size: 32px; font-weight: 700;
-        background: linear-gradient(90deg, #2563eb, #7c3aed);
-        -webkit-background-clip: text; background-clip: text;
-        -webkit-text-fill-color: transparent;
     }
     .stChatMessage[data-testid="stChatMessage"] {
         background: white; border-radius: 12px;
@@ -137,7 +124,7 @@ def all_data():
     }
 
 # ═══════════════════════════════════════════════
-# AI - Gemini
+# AI - Gemini (with auto-fallback across models)
 # ═══════════════════════════════════════════════
 def ask_gemini(question, data, key):
     import requests
@@ -151,11 +138,25 @@ def ask_gemini(question, data, key):
 
 ප්‍රශ්නය: {question}
 """
-    url = f'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={key}'
-    r = requests.post(url, json={'contents': [{'parts': [{'text': prompt}]}]}, timeout=60)
-    if r.status_code != 200:
-        return f"❌ API දෝෂය: {r.status_code}\n{r.text[:200]}"
-    return r.json()['candidates'][0]['content']['parts'][0]['text']
+    models = [
+        'gemini-3.5-flash',
+        'gemini-2.5-flash',
+        'gemini-2.0-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-1.5-flash',
+    ]
+    last_err = None
+    for model in models:
+        try:
+            url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}'
+            r = requests.post(url, json={'contents': [{'parts': [{'text': prompt}]}]}, timeout=60)
+            if r.status_code == 200:
+                return r.json()['candidates'][0]['content']['parts'][0]['text']
+            last_err = f"{model}: HTTP {r.status_code}"
+        except Exception as e:
+            last_err = f"{model}: {e}"
+            continue
+    return f"❌ හැම model එකක්ම fail විය — {last_err}"
 
 def simple_answer(q, data):
     ql = q.lower()
@@ -188,13 +189,15 @@ def simple_answer(q, data):
     return '\n'.join(lines)
 
 # ═══════════════════════════════════════════════
-# VOICE - TTS via browser
+# VOICE - TTS via browser (FIXED: no key param)
 # ═══════════════════════════════════════════════
-def speak_button(text, key):
-    safe = text.replace('`', '').replace('\\', '\\\\').replace('\n', ' ')[:500]
+def speak_button(text):
+    safe = (text or '').replace('\\', '\\\\').replace('`', "'").replace('\n', ' ')[:500]
     components.html(f"""
-    <button onclick="speak()" style="padding:8px 16px;background:linear-gradient(90deg,#2563eb,#7c3aed);
-        color:white;border:none;border-radius:10px;cursor:pointer;font-size:14px;font-family:sans-serif;">
+    <button onclick="speak()" style="padding:8px 16px;
+        background:linear-gradient(90deg,#2563eb,#7c3aed);
+        color:white;border:none;border-radius:10px;cursor:pointer;
+        font-size:14px;font-family:sans-serif;">
         🔊 කියවන්න
     </button>
     <script>
@@ -202,12 +205,15 @@ def speak_button(text, key):
         if ('speechSynthesis' in window) {{
             window.speechSynthesis.cancel();
             const u = new SpeechSynthesisUtterance(`{safe}`);
-            u.lang = 'si-LK'; u.rate = 1;
+            u.lang = 'si-LK';
+            u.rate = 1;
             window.speechSynthesis.speak(u);
-        }} else alert('හඬ නොමැත');
+        }} else {{
+            alert('මේ browser එකේ හඬ නොමැත');
+        }}
     }}
     </script>
-    """, height=50, key=key)
+    """, height=50)
 
 # ═══════════════════════════════════════════════
 # VOICE INPUT - audio transcription
@@ -236,7 +242,7 @@ def ocr_image(file):
         return f"❌ OCR දෝෂය: {e}\n(පද්ධතියේ Tesseract install කරන්න)"
 
 # ═══════════════════════════════════════════════
-# HTML REPORT / PDF DOWNLOAD
+# HTML REPORT DOWNLOAD
 # ═══════════════════════════════════════════════
 def download_report_button(title, content_html, key):
     full = f"""<!DOCTYPE html>
@@ -285,7 +291,7 @@ with st.sidebar:
     st.markdown(f"- 🖼️ මාධ්‍ය: **{len(d['media'])}**")
 
 # ═══════════════════════════════════════════════
-# PAGE 1 — AI CHAT (default, ChatGPT-style)
+# PAGE 1 — AI CHAT
 # ═══════════════════════════════════════════════
 if page == "🤖 AI චැට්":
     st.markdown("# 🤖 AI සහායක")
@@ -301,7 +307,7 @@ if page == "🤖 AI චැට්":
         }]
 
     # Chat history
-    for i, msg in enumerate(st.session_state.messages):
+    for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
@@ -337,7 +343,7 @@ if page == "🤖 AI චැට්":
                                 ans = simple_answer(text, dd)
                         st.markdown(ans)
                         st.session_state.messages.append({"role": "assistant", "content": ans})
-                        speak_button(ans, key=f"speak_{random.randint(1,99999)}")
+                        speak_button(ans)
                     st.rerun()
 
     # Text input
@@ -360,7 +366,7 @@ if page == "🤖 AI චැට්":
                     ans = simple_answer(prompt, dd)
             st.markdown(ans)
             st.session_state.messages.append({"role": "assistant", "content": ans})
-            speak_button(ans, key=f"speak_{random.randint(1,99999)}")
+            speak_button(ans)
 
     if len(st.session_state.messages) > 1:
         if st.button("🗑 චැට් ඉතිහාසය මකන්න", key="clear_chat"):
@@ -413,7 +419,6 @@ elif page == "🎓 ශිෂ්‍ය තොරතුරු":
                 c.commit(); c.close()
                 st.rerun()
 
-        # Report download
         rows_html = "".join(
             f"<tr><td>{s['student_id']}</td><td>{s['name']}</td>"
             f"<td>{s['class_name']}</td><td>{s['phone']}</td>"
@@ -466,7 +471,6 @@ elif page == "📊 විභාග":
         df_view.columns = ['විභාගය', 'ශිෂ්‍යයා', 'විෂය', 'ලකුණු', 'දිනය']
         st.dataframe(df_view, use_container_width=True, hide_index=True)
 
-        # Analysis
         st.markdown("### 📊 විශ්ලේෂණය")
         c1, c2 = st.columns(2)
         with c1:
@@ -483,7 +487,6 @@ elif page == "📊 විභාග":
                           color_discrete_sequence=['#16a34a', '#dc2626'])
             st.plotly_chart(fig2, use_container_width=True)
 
-        # Stats
         st.markdown("### 📈 සාරාංශය")
         avg = df['marks'].mean()
         hi = df['marks'].max()
@@ -493,7 +496,6 @@ elif page == "📊 විභාග":
         c2.metric("ඉහළම ලකුණ", f"{hi:.0f}")
         c3.metric("අවම ලකුණ", f"{lo:.0f}")
 
-        # Delete
         st.markdown("### 🗑 මකන්න")
         for e in exams:
             c1, c2 = st.columns([5, 1])
@@ -503,7 +505,6 @@ elif page == "📊 විභාග":
                 c.commit(); c.close()
                 st.rerun()
 
-        # Report
         rows = "".join(
             f"<tr><td>{e['exam_name']}</td><td>{e['student_name']}</td>"
             f"<td>{e['subject']}</td><td>{e['marks']}</td>"
@@ -645,7 +646,14 @@ elif page == "⚙️ සැකසුම්":
     **Gemini API Key එකක් නොමිලේ ලබාගන්න:**
     👉 [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)
 
-    **Key නොමැති විට:** සරල keyword search පමණක් ක්‍රියා කරයි.
+    **Model list (auto-fallback):**
+    - `gemini-3.5-flash` (ප්‍රථම තේරීම)
+    - `gemini-2.5-flash`
+    - `gemini-2.0-flash`
+    - `gemini-3.5-flash-lite`
+    - `gemini-1.5-flash`
+
+    එකක් fail වුණොත් ඉබේම ඊළඟ එක try කරයි.
 
     ---
     **හඬ (Voice):**
@@ -655,9 +663,4 @@ elif page == "⚙️ සැකසුම්":
     **OCR:**
     - පද්ධතියේ `tesseract-ocr` + `tesseract-ocr-sin` install කරන්න
     - Streamlit Cloud: `packages.txt` ෆයිල් එකට එකතු කරන්න
-
-    **දත්ත ගබඩාව:**
-    - SQLite (`pirivena.db`) — local file
-    - Streamlit Cloud වල persistence නොමැත (restart වූ විට reset වේ)
-    - තිරසාර ගබඩාවක් අවශ්‍ය නම් Supabase/Firebase භාවිතා කරන්න
     """)
