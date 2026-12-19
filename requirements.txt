@@ -1,9 +1,8 @@
-streamlit
-pandas
-openpyxl
-pypdf
-google-genai
-fpdf2
-requests
 
-
+streamlit>=1.39
+plotly>=5.20
+pandas>=2.0
+pillow>=10.0
+pytesseract>=0.3.10
+SpeechRecognition>=3.10
+requests>=2.31
