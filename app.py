@@ -151,7 +151,7 @@ def ask_gemini(question, data, key):
 
 ප්‍රශ්නය: {question}
 """
-    url = f'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={key}'
+    url = f'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={key}'
     r = requests.post(url, json={'contents': [{'parts': [{'text': prompt}]}]}, timeout=60)
     if r.status_code != 200:
         return f"❌ API දෝෂය: {r.status_code}\n{r.text[:200]}"
