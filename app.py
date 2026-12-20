@@ -27,8 +27,8 @@ FONT_URLS = [
     'https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
 ]
 MAX_PROMPT_CHARS = 3_500_000
-MAX_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash',
-              'gemini-3.5-flash-lite', 'gemini-1.5-flash']
+MAX_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash',
+              'gemini-3.5-flash', 'gemini-1.5-flash']
 
 st.set_page_config(
     page_title="📚 පිරිවෙන් කාර්යාල සහයක",
