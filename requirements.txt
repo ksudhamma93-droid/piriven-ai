@@ -10,3 +10,5 @@ pypdf>=4.0
 pymupdf>=1.24
 pdfplumber>=0.11
 fpdf2>=2.7.9
+google-auth>=2.23
+google-api-python-client>=2.100
