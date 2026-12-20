@@ -1,18 +1,17 @@
 """
-📚 පිරිවෙන් කාර්යාල සහයක - MULTI-TAB + STORAGE EDITION
+📚 පිරිවෙන් කාර්යාල සහයක - COMPLETE FIXED EDITION
 ════════════════════════════════════════════════════════════════════
-✅ Google Sheet: ALL tabs at once (public XLSX / private Service Account)
-✅ Per-tab category mapping
-✅ Better storage: SQLite (faster, offline, no limits vs Google Sheets)
-✅ Backup/Restore (ZIP)
-✅ Storage health panel
-✅ PDF 3-layer extraction
-✅ Unlimited AI mode
+✅ Dynamic Gemini model discovery (models.list API) — fixes HTTP 404
+✅ Unlimited data storage (CSV/Excel/Google Sheets multi-tab/PDF)
+✅ PDF 3-layer extraction (PyMuPDF → pdfplumber → Tesseract OCR)
+✅ Full mode + Smart search mode
+✅ Backup / Restore + Storage health
+✅ Sinhala voice in/out
 ════════════════════════════════════════════════════════════════════
 """
 import streamlit as st
 import streamlit.components.v1 as components
-import sqlite3, json, io, re, os, zipfile, base64
+import sqlite3, json, io, re, os, zipfile
 from datetime import datetime
 import pandas as pd
 import requests
@@ -27,8 +26,16 @@ FONT_URLS = [
     'https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
 ]
 MAX_PROMPT_CHARS = 3_500_000
-MAX_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash',
-              'gemini-3.5-flash', 'gemini-1.5-flash']
+
+MODEL_PRIORITY = [
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-flash-latest',
+    'gemini-2.5-flash',
+    'gemini-2.0-flash',
+]
 
 st.set_page_config(
     page_title="📚 පිරිවෙන් කාර්යාල සහයක",
@@ -70,6 +77,61 @@ def ensure_font():
         except Exception:
             continue
     return False
+
+# ═══════════════════════════════════════════════
+# GEMINI MODEL AUTO-DISCOVERY (FIXES 404)
+# ═══════════════════════════════════════════════
+@st.cache_data(ttl=600, show_spinner=False)
+def get_available_models(key):
+    """Query Gemini API to list models available to this API key."""
+    if not key:
+        return []
+    try:
+        url = f'https://generativelanguage.googleapis.com/v1beta/models?key={key}'
+        r = requests.get(url, timeout=20)
+        if r.status_code != 200:
+            return []
+        models = r.json().get('models', [])
+        available = []
+        for m in models:
+            name = m.get('name', '')
+            methods = m.get('supportedGenerationMethods', [])
+            if 'generateContent' not in methods:
+                continue
+            short = name.replace('models/', '')
+            low = short.lower()
+            # skip embedding / image / audio / legacy non-chat models
+            if any(x in low for x in ['embedding', 'aqa', 'imagen', 'veo', 'learnlm']):
+                continue
+            available.append(short)
+
+        def sort_key(m):
+            if m in MODEL_PRIORITY:
+                return (0, MODEL_PRIORITY.index(m), m)
+            if 'flash' in m.lower():
+                return (1, 0, m)
+            if 'pro' in m.lower():
+                return (2, 0, m)
+            return (3, 0, m)
+
+        available.sort(key=sort_key)
+        # deduplicate preserving order
+        seen = set()
+        result = []
+        for m in available:
+            if m not in seen:
+                seen.add(m)
+                result.append(m)
+        return result
+    except Exception:
+        return []
+
+def get_model_list(key):
+    models = get_available_models(key)
+    if models:
+        return models
+    # fallback if list API fails
+    return ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']
 
 # ═══════════════════════════════════════════════
 # DATABASE
@@ -134,7 +196,7 @@ def set_setting(key, value):
 init_db()
 
 # ═══════════════════════════════════════════════
-# FETCH
+# FETCH HELPERS
 # ═══════════════════════════════════════════════
 def fetch_all(table):
     c = db()
@@ -169,7 +231,6 @@ def sidebar_stats():
             'pdfs': n_pdf or 0, 'students': n_stu or 0, 'exams': n_exm or 0}
 
 def db_stats():
-    """Detailed storage stats"""
     try:
         size_bytes = os.path.getsize(DB) if os.path.exists(DB) else 0
         size_mb = size_bytes / (1024 * 1024)
@@ -181,19 +242,13 @@ def db_stats():
                 tables[tbl] = n
             except Exception:
                 tables[tbl] = 0
-        # Integrity check
         try:
             integrity = c.execute('PRAGMA integrity_check').fetchone()[0]
         except Exception:
             integrity = 'unknown'
         c.close()
-        return {
-            'size_mb': round(size_mb, 2),
-            'size_bytes': size_bytes,
-            'tables': tables,
-            'integrity': integrity,
-            'db_path': os.path.abspath(DB) if os.path.exists(DB) else None,
-        }
+        return {'size_mb': round(size_mb, 2), 'size_bytes': size_bytes,
+                'tables': tables, 'integrity': integrity}
     except Exception as e:
         return {'error': str(e)}
 
@@ -307,14 +362,11 @@ def delete_dataset(dsid):
 # BACKUP / RESTORE
 # ═══════════════════════════════════════════════
 def create_backup():
-    """Create ZIP backup of DB + all data as CSV"""
     try:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-            # DB file
             if os.path.exists(DB):
                 z.write(DB, 'pirivena.db')
-            # CSV exports of each table
             for tbl in ['students','exams','projects','letters','media','datasets']:
                 try:
                     rows = fetch_all(tbl)
@@ -324,12 +376,11 @@ def create_backup():
                         z.writestr(f'csv/{tbl}.csv', csv)
                 except Exception:
                     pass
-            # Metadata
             meta = {
                 'backup_date': datetime.now().isoformat(),
                 'tables': {t: len(fetch_all(t)) for t in
                           ['students','exams','projects','letters','media','datasets']},
-                'version': '2.0'
+                'version': '2.1'
             }
             z.writestr('metadata.json', json.dumps(meta, ensure_ascii=False, indent=2))
         return buf.getvalue(), None
@@ -337,27 +388,19 @@ def create_backup():
         return None, str(e)
 
 def restore_backup(zip_bytes):
-    """Restore from ZIP — replaces current DB"""
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes), 'r') as z:
-            names = z.namelist()
-            if 'pirivena.db' not in names:
+            if 'pirivena.db' not in z.namelist():
                 return False, "ZIP එකේ pirivena.db නෑ"
-            # Backup old
             if os.path.exists(DB):
-                try:
-                    os.rename(DB, DB + '.old')
-                except Exception:
-                    pass
-            # Extract new
+                try: os.rename(DB, DB + '.old')
+                except Exception: pass
             with open(DB, 'wb') as f:
                 f.write(z.read('pirivena.db'))
-            # Clear old backup
             try:
                 if os.path.exists(DB + '.old'):
                     os.remove(DB + '.old')
-            except Exception:
-                pass
+            except Exception: pass
             init_db()
             _clear_data_caches()
             return True, None
@@ -491,11 +534,12 @@ def build_ai_context_smart(question):
     return ctx
 
 # ═══════════════════════════════════════════════
-# GEMINI CALLS
+# GEMINI CALLS (DYNAMIC MODELS)
 # ═══════════════════════════════════════════════
 def _gemini_simple_call(prompt, key, timeout=300):
     last_err = None
-    for model in MAX_MODELS:
+    models = get_model_list(key)
+    for model in models:
         try:
             url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}'
             r = requests.post(url, json={'contents': [{'parts': [{'text': prompt}]}]},
@@ -506,11 +550,12 @@ def _gemini_simple_call(prompt, key, timeout=300):
         except Exception as e:
             last_err = f"{model}: {e}"
             continue
-    return f"❌ හැම model එකක්ම fail විය — {last_err}"
+    return f"❌ හැම model එකක්ම fail විය — {last_err}\n(Models tried: {', '.join(models[:5])}...)"
 
 def _gemini_stream_call(prompt, key, timeout=300):
     last_err = None
-    for model in MAX_MODELS:
+    models = get_model_list(key)
+    for model in models:
         try:
             url = (f'https://generativelanguage.googleapis.com/v1beta/'
                    f'models/{model}:streamGenerateContent?alt=sse&key={key}')
@@ -537,7 +582,7 @@ def _gemini_stream_call(prompt, key, timeout=300):
         except Exception as e:
             last_err = f"{model}: {e}"
             continue
-    yield f"❌ හැම model එකක්ම fail විය — {last_err}"
+    yield f"❌ හැම model එකක්ම fail විය — {last_err}\n(Models tried: {', '.join(models[:5])}...)"
 
 def _make_full_prompt(question, context_str):
     return f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක්.
@@ -723,14 +768,12 @@ def ocr_image(file):
         return f"❌ OCR දෝෂය: {e}"
 
 def extract_pdf_text(file):
-    """3-layer: PyMuPDF → pdfplumber → OCR"""
     try:
         file.seek(0)
         raw = file.read()
     except Exception as e:
         return None, f"File read error: {e}", None
 
-    # Layer 1: PyMuPDF
     try:
         import fitz
         doc = fitz.open(stream=raw, filetype="pdf")
@@ -748,7 +791,6 @@ def extract_pdf_text(file):
     except Exception:
         pass
 
-    # Layer 2: pdfplumber
     try:
         import pdfplumber
         pages = []
@@ -773,7 +815,6 @@ def extract_pdf_text(file):
     except Exception:
         pass
 
-    # Layer 3: OCR
     try:
         import fitz, pytesseract
         from PIL import Image
@@ -858,26 +899,7 @@ def extract_google_sheet_id(url):
     m = re.search(r'/spreadsheets/d/([a-zA-Z0-9-_]+)', url)
     return m.group(1) if m else None
 
-def fetch_google_sheet_csv_single(url):
-    """Single tab (legacy) — uses gid from URL"""
-    sid = extract_google_sheet_id(url)
-    if not sid: return None, "Sheet ID හමු නොවීය"
-    g = re.search(r'[#&]gid=(\d+)', url)
-    gid = g.group(1) if g else '0'
-    csv_url = f"https://docs.google.com/spreadsheets/d/{sid}/export?format=csv&gid={gid}"
-    try:
-        r = requests.get(csv_url, timeout=60)
-        if r.status_code != 200:
-            return None, f"HTTP {r.status_code} — Sheet public ද?"
-        return r.text, None
-    except Exception as e:
-        return None, str(e)
-
 def fetch_google_sheet_all_tabs_public(sheet_id):
-    """
-    Fetch ALL tabs from a public Google Sheet via XLSX export.
-    Returns: (dict of {sheet_name: DataFrame}, error)
-    """
     try:
         xlsx_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx"
         r = requests.get(xlsx_url, timeout=120)
@@ -889,7 +911,6 @@ def fetch_google_sheet_all_tabs_public(sheet_id):
             return None, f"XLSX parse error: {e}"
         if not all_sheets:
             return None, "Sheet එකේ tabs නෑ"
-        # Filter empty tabs
         filtered = {name: df for name, df in all_sheets.items() if not df.empty}
         if not filtered:
             return None, "සියලු tabs හිස්"
@@ -898,21 +919,15 @@ def fetch_google_sheet_all_tabs_public(sheet_id):
         return None, str(e)
 
 def fetch_google_sheet_all_tabs_private(sheet_id):
-    """
-    Fetch ALL tabs from a private Google Sheet via Service Account.
-    Returns: (dict of {sheet_name: DataFrame}, error)
-    """
     try:
         from google.oauth2 import service_account
         from googleapiclient.discovery import build
     except ImportError:
         return None, "google-api-python-client install කරන්න (requirements.txt)"
-
     try:
         sa_json = json.loads(st.secrets["google_service_account"])
     except Exception:
         return None, "Streamlit Secrets එකේ 'google_service_account' නෑ"
-
     try:
         creds = service_account.Credentials.from_service_account_info(
             sa_json,
@@ -923,23 +938,20 @@ def fetch_google_sheet_all_tabs_private(sheet_id):
         sheets = meta.get('sheets', [])
         if not sheets:
             return None, "Tabs නෑ"
-
         result = {}
         for sheet in sheets:
             title = sheet['properties']['title']
             try:
                 vals = service.spreadsheets().values().get(
                     spreadsheetId=sheet_id, range=title).execute().get('values', [])
-                if not vals:
-                    continue
+                if not vals: continue
                 headers = vals[0]
                 rows = vals[1:]
                 normalized = []
                 for row in rows:
                     row = row + [''] * (len(headers) - len(row))
                     normalized.append(row[:len(headers)])
-                if not normalized:
-                    continue
+                if not normalized: continue
                 df = pd.DataFrame(normalized, columns=headers)
                 result[title] = df
             except Exception as e:
@@ -961,7 +973,6 @@ CATEGORY_LABELS = {
 def render_import_for(category):
     t1, t2, t3 = st.tabs(["📄 CSV / Excel", "🔗 Google Sheet", "📕 PDF"])
 
-    # ═══════ CSV/Excel ═══════
     with t1:
         st.caption("ෆයිල් එකේ **හැම තීරුවම, හැම පේළියම** as-is ගබඩා වේ.")
         file = st.file_uploader("CSV හෝ Excel", type=['csv','xlsx','xls'],
@@ -995,7 +1006,6 @@ def render_import_for(category):
                         st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
                         st.balloons()
                 else:
-                    # Excel: multi-tab
                     all_sheets = pd.read_excel(file, sheet_name=None, engine='openpyxl')
                     st.success(f"✅ **{len(all_sheets)}** tabs හමුවිය")
                     for sheet_name, df in all_sheets.items():
@@ -1019,12 +1029,10 @@ def render_import_for(category):
             except Exception as e:
                 st.error(f"❌ {e}")
 
-    # ═══════ Google Sheet ═══════
     with t2:
         gs_mode = st.radio("**Sheet type:**",
             ["🌐 Public (Anyone with link)", "🔐 Private (Service Account)"],
             horizontal=True, key=f"gs_mode_{category}")
-
         st.markdown("---")
 
         if gs_mode.startswith("🌐"):
@@ -1032,19 +1040,16 @@ def render_import_for(category):
             url = st.text_input("Google Sheets URL (හෝ Sheet ID)",
                 key=f"gs_url_{category}",
                 placeholder="https://docs.google.com/spreadsheets/d/1ABC.../edit")
-
             if url and st.button("📥 ලබාගන්න", key=f"gs_fetch_{category}"):
                 sid = extract_google_sheet_id(url)
-                if not sid:
-                    st.error("❌ Sheet ID හමු නොවීය")
+                if not sid: st.error("❌ Sheet ID හමු නොවීය")
                 else:
-                    with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින් (XLSX export)..."):
+                    with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින්..."):
                         all_sheets, err = fetch_google_sheet_all_tabs_public(sid)
-                    if err:
-                        st.error(f"❌ {err}")
+                    if err: st.error(f"❌ {err}")
                     else:
                         st.session_state[f'gs_sheets_{category}'] = all_sheets
-                        st.success(f"✅ **{len(all_sheets)}** tabs ලැබුණා: "
+                        st.success(f"✅ **{len(all_sheets)}** tabs: "
                                    + ", ".join(f"`{n}`" for n in all_sheets.keys()))
                         st.balloons()
         else:
@@ -1052,23 +1057,20 @@ def render_import_for(category):
                        "`google_service_account` නමින් තියෙන්න ඕනේ.")
             sheet_id = st.text_input("Sheet ID",
                 key=f"gs_pid_{category}",
-                placeholder="1ABC...xyz (URL එකේ /d/ එකට පස්සේ)")
+                placeholder="1ABC...xyz")
             if sheet_id and st.button("📥 ලබාගන්න", key=f"gs_pfetch_{category}"):
                 with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින්..."):
                     all_sheets, err = fetch_google_sheet_all_tabs_private(sheet_id)
-                if err:
-                    st.error(f"❌ {err}")
+                if err: st.error(f"❌ {err}")
                 else:
                     st.session_state[f'gs_sheets_{category}'] = all_sheets
                     st.success(f"✅ **{len(all_sheets)}** tabs ලැබුණා")
 
-        # ─── Show tabs for import ───
         if f'gs_sheets_{category}' in st.session_state:
             all_sheets = st.session_state[f'gs_sheets_{category}']
             st.markdown("---")
             st.markdown(f"### 📋 **{len(all_sheets)}** tabs")
 
-            # Quick "Import all" button
             c1, c2 = st.columns(2)
             with c1:
                 default_cat = st.selectbox("හැම tab එකකටම default category",
@@ -1085,31 +1087,24 @@ def render_import_for(category):
                     for i, (sheet_name, df) in enumerate(all_sheets.items()):
                         if df.empty: continue
                         try:
-                            new_id = save_dataset(df, sheet_name, default_cat,
-                                                   'google_sheet', sheet_name)
+                            save_dataset(df, sheet_name, default_cat, 'google_sheet', sheet_name)
                             total_imported += 1
                             total_rows += len(df)
                         except Exception as e:
                             st.error(f"❌ {sheet_name}: {e}")
                         progress.progress((i + 1) / len(all_sheets))
                     progress.empty()
-                    st.success(f"✅ **{total_imported}** tabs, "
-                               f"**{total_rows:,}** පේළි ගබඩා විය!")
+                    st.success(f"✅ **{total_imported}** tabs, **{total_rows:,}** පේළි ගබඩා විය!")
                     st.balloons()
 
             st.markdown("---")
             st.markdown("**හෝ tab එකින් එක තෝරන්න:**")
-
-            # Per-tab import
             for sheet_name, df in all_sheets.items():
                 if df.empty: continue
-                with st.expander(
-                    f"📄 **{sheet_name}** — {len(df):,} පේළි, {len(df.columns)} තීරු"
-                ):
+                with st.expander(f"📄 **{sheet_name}** — {len(df):,} පේළි, {len(df.columns)} තීරු"):
                     st.markdown("**තීරු:** " + " · ".join(f"`{c}`" for c in df.columns[:20])
                                 + (" ..." if len(df.columns) > 20 else ""))
                     st.dataframe(df.head(10), use_container_width=True)
-
                     c1, c2 = st.columns(2)
                     tab_name = c1.text_input("Dataset නම", value=sheet_name,
                         key=f"gst_name_{category}_{sheet_name}")
@@ -1118,15 +1113,13 @@ def render_import_for(category):
                         format_func=lambda x: CATEGORY_LABELS[x],
                         key=f"gst_cat_{category}_{sheet_name}")
                     if st.button(f"💾 {sheet_name} ගබඩා කරන්න",
-                                 type="primary",
-                                 key=f"gst_save_{category}_{sheet_name}"):
+                                 type="primary", key=f"gst_save_{category}_{sheet_name}"):
                         with st.spinner("⏳..."):
                             new_id = save_dataset(df, tab_name, tab_cat,
                                                   'google_sheet', sheet_name)
                         st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
                         st.balloons()
 
-    # ═══════ PDF ═══════
     with t3:
         st.caption("**PyMuPDF → pdfplumber → OCR** (3-layer).")
         pdf_file = st.file_uploader("PDF තෝරන්න", type=['pdf'], key=f"pdf_up_{category}")
@@ -1138,8 +1131,7 @@ def render_import_for(category):
             else:
                 if method:
                     st.success(f"✅ **{method}** — **{len(text):,}** අකුරු")
-                if err:
-                    st.warning(f"⚠️ {err}")
+                if err: st.warning(f"⚠️ {err}")
                 sinhala = len(re.findall(r'[\u0D80-\u0DFF]', text))
                 latin = len(re.findall(r'[a-zA-Z]', text))
                 c1, c2, c3 = st.columns(3)
@@ -1182,7 +1174,7 @@ def show_dataset_card(ds, show_delete=True):
         st.markdown(f"**මුළු පේළි:** {ds['row_count']:,}")
         sample = _dataset_sample_cached(ds['id'])
         if sample:
-            st.markdown(f"**පෙරදසුන:**")
+            st.markdown("**පෙරදසුන:**")
             st.dataframe(pd.DataFrame(sample[:20]), use_container_width=True)
         c1, c2 = st.columns(2)
         with c1:
@@ -1214,7 +1206,7 @@ with st.sidebar:
         label_visibility="collapsed")
     st.markdown("---")
     stats = sidebar_stats()
-    st.markdown(f"**📊 ගබඩාව**")
+    st.markdown("**📊 ගබඩාව**")
     st.markdown(f"- 📦 Datasets: **{stats['datasets']}**")
     st.markdown(f"- 📊 මුළු පේළි: **{stats['total_rows']:,}**")
     st.markdown(f"- 📕 PDFs: **{stats['pdfs']}**")
@@ -1231,10 +1223,19 @@ if page == "🤖 AI චැට්":
         ["📤 Full Data (no limits)", "🚀 Smart Search (fast)"],
         horizontal=True, key="ai_mode")
     full_mode = mode.startswith("📤")
+
     if full_mode:
         st.caption("✅ හැම දත්තයක්ම AI ට යවනවා — limit නෑ. ලොකු දත්ත නම් auto multipass.")
     else:
         st.caption("⚡ keyword search — වේගවත්.")
+
+    # Show detected model
+    api_key = get_setting('gemini_key')
+    if api_key:
+        avail_models = get_model_list(api_key)
+        if avail_models:
+            st.caption(f"🤖 Active model: `{avail_models[0]}` "
+                       f"({len(avail_models)} models available)")
 
     if "messages" not in st.session_state:
         st.session_state.messages = [{
@@ -1242,7 +1243,7 @@ if page == "🤖 AI චැට්":
             "content": "👋 ආයුබෝවන්! මම පිරිවෙන් කාර්යාල සහයකයා.\n\n"
                        "📤 **Full mode:** හැම දත්තයක්ම AI ට.\n"
                        "🚀 **Smart mode:** keyword search.\n"
-                       "📊 **Google Sheet:** Multi-tab support — හැම tab එකක්ම එකවර.\n\n"
+                       "📊 **Google Sheet:** Multi-tab support.\n\n"
                        "ඕනෑම ප්‍රශ්නයක් අහන්න!"
         }]
 
@@ -1303,8 +1304,7 @@ if page == "🤖 AI චැට්":
 # ═══════════════════════════════════════════════
 elif page == "🎓 ශිෂ්‍ය තොරතුරු":
     st.markdown("# 🎓 ශිෂ්‍ය තොරතුරු")
-    tab_manual, tab_import, tab_data = st.tabs(
-        ["✏️ Manual", "📥 Import", "📦 Imported"])
+    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
 
     with tab_manual:
         with st.form("add_student"):
@@ -1351,8 +1351,7 @@ elif page == "🎓 ශිෂ්‍ය තොරතුරු":
 # ═══════════════════════════════════════════════
 elif page == "📊 විභාග":
     st.markdown("# 📊 විභාග")
-    tab_manual, tab_import, tab_data = st.tabs(
-        ["✏️ Manual", "📥 Import", "📦 Imported"])
+    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
 
     with tab_manual:
         with st.form("add_exam"):
@@ -1419,8 +1418,7 @@ elif page == "📊 විභාග":
 # ═══════════════════════════════════════════════
 elif page == "📁 ව්‍යාපෘති":
     st.markdown("# 📁 ව්‍යාපෘති")
-    tab_manual, tab_import, tab_data = st.tabs(
-        ["✏️ Manual", "📥 Import", "📦 Imported"])
+    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
     with tab_manual:
         with st.form("add_project"):
             title = st.text_input("මාතෘකාව *")
@@ -1457,8 +1455,7 @@ elif page == "📁 ව්‍යාපෘති":
 # ═══════════════════════════════════════════════
 elif page == "✉️ ලිපි":
     st.markdown("# ✉️ ලිපි")
-    tab_manual, tab_import, tab_data = st.tabs(
-        ["✏️ Manual", "📥 Import", "📦 Imported"])
+    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
     with tab_manual:
         with st.form("add_letter"):
             c1, c2 = st.columns(2)
@@ -1523,8 +1520,7 @@ elif page == "🖼️ ස්කෑන්":
             sinhala = len(re.findall(r'[\u0D80-\u0DFF]', text))
             latin = len(re.findall(r'[a-zA-Z]', text))
             status = "✅" if text_len > 100 and (sinhala + latin > 0) else "⚠️"
-            with st.expander(f"{status} 📕 {m['filename']} [{m['category']}] — "
-                             f"**{text_len:,}** අකුරු"):
+            with st.expander(f"{status} 📕 {m['filename']} [{m['category']}] — **{text_len:,}** අකුරු"):
                 c1, c2, c3 = st.columns(3)
                 c1.metric("සිංහල", f"{sinhala:,}")
                 c2.metric("English", f"{latin:,}")
@@ -1536,8 +1532,7 @@ elif page == "🖼️ ස්කෑන්":
                     type=['pdf'], key=f"reext_{m['id']}")
                 c1, c2 = st.columns(2)
                 with c1:
-                    if new_pdf and st.button("🔁 Re-extract",
-                                             key=f"reext_btn_{m['id']}"):
+                    if new_pdf and st.button("🔁 Re-extract", key=f"reext_btn_{m['id']}"):
                         with st.spinner("⏳..."):
                             new_text, err, method = extract_pdf_text(new_pdf)
                         if new_text and len(new_text.strip()) > 20:
@@ -1580,7 +1575,7 @@ elif page == "📚 සියලු දත්ත":
         for d in filtered: show_dataset_card(d)
 
 # ═══════════════════════════════════════════════
-# STORAGE — Better than Google Sheets!
+# STORAGE
 # ═══════════════════════════════════════════════
 elif page == "💾 Storage":
     st.markdown("# 💾 Storage")
@@ -1590,27 +1585,23 @@ elif page == "💾 Storage":
     if 'error' in stats:
         st.error(f"❌ {stats['error']}")
     else:
-        st.markdown("### 📊 Storage Stats")
         c1, c2, c3 = st.columns(3)
         c1.metric("DB Size", f"{stats['size_mb']} MB")
         c2.metric("Integrity", "✅ OK" if stats['integrity'] == 'ok' else f"⚠️ {stats['integrity']}")
         c3.metric("DB Path", "pirivena.db")
 
         st.markdown("### 📋 Table Row Counts")
-        tbl_stats = stats['tables']
         cols = st.columns(3)
-        for i, (tbl, count) in enumerate(tbl_stats.items()):
+        for i, (tbl, count) in enumerate(stats['tables'].items()):
             with cols[i % 3]:
                 st.metric(tbl, f"{count:,}")
 
         st.markdown("---")
         st.markdown("### 📥 Backup")
-        st.caption("මුළු DB + CSV exports — ZIP ෆයිල් එකක්")
         if st.button("🗜️ Backup හදන්න", type="primary", key="create_backup"):
             with st.spinner("⏳ Backup හදමින්..."):
                 data, err = create_backup()
-            if err:
-                st.error(f"❌ {err}")
+            if err: st.error(f"❌ {err}")
             else:
                 st.session_state['backup_ready'] = data
                 st.success(f"✅ Backup ready — {len(data):,} bytes")
@@ -1618,12 +1609,9 @@ elif page == "💾 Storage":
         if 'backup_ready' in st.session_state:
             data = st.session_state['backup_ready']
             st.download_button(
-                "⬇️ ZIP බාගන්න",
-                data=data,
+                "⬇️ ZIP බාගන්න", data=data,
                 file_name=f"pirivena_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.zip",
-                mime="application/zip",
-                key="dl_backup"
-            )
+                mime="application/zip", key="dl_backup")
 
         st.markdown("---")
         st.markdown("### 📤 Restore")
@@ -1631,31 +1619,16 @@ elif page == "💾 Storage":
         backup_file = st.file_uploader("Backup ZIP upload කරන්න",
                                         type=['zip'], key="restore_zip")
         if backup_file:
-            if st.button("⚠️ Restore කරන්න (current data replace වේ)",
-                         type="primary", key="do_restore"):
-                if st.checkbox("මම තහවුරු කරමි — දැනට තියෙන data replace වේ",
-                               key="confirm_restore"):
+            if st.checkbox("මම තහවුරු කරමි — දැනට තියෙන data replace වේ",
+                           key="confirm_restore"):
+                if st.button("⚠️ Restore කරන්න", type="primary", key="do_restore"):
                     with st.spinner("⏳ Restore..."):
                         ok, err = restore_backup(backup_file.read())
                     if ok:
-                        st.success("✅ Restore විය — පිටුව reload කරන්න")
+                        st.success("✅ Restore විය")
                         st.balloons()
                     else:
                         st.error(f"❌ {err}")
-
-        st.markdown("---")
-        st.markdown("### 💡 ඇයි SQLite Google Sheet ට වඩා හොඳ?")
-        st.markdown("""
-        | Feature | SQLite | Google Sheets |
-        |---------|--------|---------------|
-        | Speed | **1000× වේගවත්** | API limits |
-        | Limits | **GB දක්වා** | 10M cells max |
-        | Offline | ✅ | ❌ |
-        | Query | SQL | ❌ |
-        | Backup | Single file | Manual |
-        | Cost | Free | Free (limited) |
-        | Privacy | Local | Google server |
-        """)
 
 # ═══════════════════════════════════════════════
 # SETTINGS
@@ -1667,35 +1640,38 @@ elif page == "⚙️ සැකසුම්":
     key_input = st.text_input("API Key", value=current, type='password')
     if st.button("💾 සුරකින්න", type="primary"):
         set_setting('gemini_key', key_input.strip())
-        st.success("✅")
+        get_available_models.clear()  # refresh cached models
+        st.success("✅ සුරකින ලදී")
+
+    # Show current available models
+    if current:
+        st.markdown("### 🤖 ලබා ගත හැකි Gemini Models")
+        if st.button("🔄 Model ලැයිස්තුව refresh කරන්න", key="refresh_models"):
+            get_available_models.clear()
+        avail = get_model_list(current)
+        if avail:
+            st.success(f"✅ **{len(avail)}** models හමුවිය. ප්‍රථම තේරීම: `{avail[0]}`")
+            with st.expander("සියලු models බලන්න"):
+                for m in avail[:30]:
+                    st.markdown(f"- `{m}`")
+        else:
+            st.warning("⚠️ Models ලබාගන්න බැරි විය — API Key එක check කරන්න")
 
     st.markdown(f"""
     ---
-    ### 📊 Multi-tab Google Sheets
-    **Public:** XLSX export එකෙන් හැම tab එකක්ම එකවර.
-    **Private:** Service Account එකෙන් හැම tab එකක්ම.
+    ### 🤖 Gemini Models (Dynamic)
+    Hardcoded models වෙනුවට **models.list API** එකෙන් ඔයාගේ key එකට 
+    වැඩ කරන models ඉබේම හොයාගන්නවා.
+    - ප්‍රථම තේරීම: Flash models (වේගවත් + නොමිලේ)
+    - 404 error ආවොත් ඊළඟ model එකට auto-fallback
 
-    **Private setup:**
-    1. Google Cloud Console → New Project
-    2. Google Sheets API enable
-    3. Service Account create + JSON key
-    4. Sheet → Share → Service account email → Editor
-    5. Streamlit Cloud Secrets:
-       ```
-       google_service_account = \"\"\"{{JSON}}\"\"\"
-       ```
-    6. `requirements.txt`: `google-auth`, `google-api-python-client`
+    ### 📊 Multi-tab Google Sheets
+    - **Public:** XLSX export එකෙන් හැම tab එකක්ම
+    - **Private:** Service Account (Secrets: `google_service_account`)
 
     ### 📕 PDF Extraction (3-layer)
-    1. PyMuPDF — Sinhala Unicode + layout
-    2. pdfplumber — tables
-    3. Tesseract OCR — ස්කෑන් PDFs
+    PyMuPDF → pdfplumber → Tesseract OCR
 
     ### 📤 Full Mode
-    - Limit: **{MAX_PROMPT_CHARS:,}** chars
-    - ලොකු දත්ත → auto multipass
-
-    ### 💾 Storage
-    - SQLite — Google Sheet ට වඩා 1000× වේගවත්
-    - Backup/Restore — Storage page එකේ
+    Limit: **{MAX_PROMPT_CHARS:,}** chars — ලොකු දත්ත auto multipass
     """)
