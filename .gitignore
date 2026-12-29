@@ -1,0 +1,6 @@
+.streamlit/secrets.toml
+pirivena.db
+*.db-journal
+__pycache__/
+*.pyc
+.venv/
