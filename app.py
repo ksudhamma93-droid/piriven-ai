@@ -8,6 +8,7 @@ Streamlit + SQLite + Gemini (with Google Search Grounding)
 ✅ CSV / PDF / Web scraping
 ✅ Library (search + category filter)
 ✅ Backup / Restore
+✅ UTF-8 SSE fix — සිංහල අකුරු නිවැරදිව decode වේ
 """
 import streamlit as st
 import sqlite3, json, re, os
@@ -274,8 +275,21 @@ class GroundingAccumulator:
 
 
 def _iter_sse(resp):
-    for line in resp.iter_lines(decode_unicode=True):
-        if not line or not line.startswith("data:"):
+    """
+    ✅ UTF-8 FIX:
+    Gemini SSE response එකේ Content-Type: text/event-stream — charset නෑ.
+    requests.iter_lines(decode_unicode=True) කියන්නේ ISO-8859-1 default ගන්නවා.
+    ඒ නිසා සිංහල UTF-8 bytes "à¶..." වගේ mojibake වෙනවා.
+    විසඳුම: bytes ලෙස ගෙන අතින්ම UTF-8 ලෙස decode කරන්න.
+    """
+    for raw_line in resp.iter_lines(decode_unicode=False):
+        if not raw_line:
+            continue
+        try:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+        except Exception:
+            continue
+        if not line.startswith("data:"):
             continue
         payload = line[5:].strip()
         if not payload or payload == "[DONE]":
@@ -313,6 +327,8 @@ def stream_answer(query, docs, api_key, use_web, acc):
         )
         try:
             with requests.post(url, json=body, stream=True, timeout=300) as resp:
+                # ✅ UTF-8 fix: response encoding එක force කරන්න
+                resp.encoding = "utf-8"
                 if resp.status_code != 200:
                     last_err = f"{model}: HTTP {resp.status_code}"
                     continue
@@ -521,6 +537,7 @@ def scrape_url(url):
         r = requests.get(url, timeout=30, headers={
             "User-Agent": "Mozilla/5.0 (compatible; PirivenaBot/1.0)"
         })
+        r.encoding = r.apparent_encoding or "utf-8"
         if r.status_code != 200:
             return None, None, f"HTTP {r.status_code}"
         if HAS_BS4:
@@ -615,7 +632,18 @@ def page_admin():
         uploaded = st.file_uploader("CSV", type=["csv"], key="csv_up")
         if uploaded:
             try:
-                df = pd.read_csv(uploaded)
+                # ✅ UTF-8 සිංහල CSV සඳහා
+                df = None
+                for enc in ["utf-8-sig", "utf-8", "latin-1", "cp1252"]:
+                    try:
+                        uploaded.seek(0)
+                        df = pd.read_csv(uploaded, encoding=enc)
+                        break
+                    except Exception:
+                        continue
+                if df is None:
+                    df = pd.read_csv(uploaded)
+
                 st.success(f"✅ {len(df)} පේළි, {len(df.columns)} තීරු")
                 st.dataframe(df.head(10), use_container_width=True)
 
