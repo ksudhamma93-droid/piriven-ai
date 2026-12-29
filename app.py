@@ -1,1700 +1,1440 @@
-"""
-📚 පිරිවෙන් කාර්යාල සහයක - COMPLETE FIXED EDITION v2.2
-════════════════════════════════════════════════════════════════════
-✅ Bug #1: stream fallback (partial output දෙගුණ වීම නවත්වයි)
-✅ Bug #2: .xls files (xlrd engine එකතු කළා)
-✅ Bug #3: multipass error strings (extracts වලට එකතු වීම නවත්වයි)
-✅ Bug #4: voice rerun duplicate (voice_counter එකතු කළා)
-✅ Dynamic Gemini model discovery (models.list API)
-✅ Unlimited data storage (CSV/Excel/Google Sheets multi-tab/PDF)
-✅ PDF 3-layer extraction (PyMuPDF → pdfplumber → Tesseract OCR)
-✅ Full mode + Smart search mode
-✅ Backup / Restore + Storage health
-✅ Sinhala voice in/out
-════════════════════════════════════════════════════════════════════
-"""
-import streamlit as st
-import streamlit.components.v1 as components
-import sqlite3, json, io, re, os, zipfile
-from datetime import datetime
-import pandas as pd
-import requests
+<!DOCTYPE html>
+<html lang="si">
+<!--
+════════════════════════════════════════════════════════════════════════
+  🪷 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — SINGLE FILE EDITION
+  Hybrid RAG (Firestore + Google Search Grounding) · සිංහල UI
+════════════════════════════════════════════════════════════════════════
 
-# ═══════════════════════════════════════════════
-# CONFIG
-# ═══════════════════════════════════════════════
-DB = 'pirivena.db'
-FONT_PATH = 'NotoSansSinhala-Regular.ttf'
-FONT_URLS = [
-    'https://github.com/notofonts/notofonts.github.io/raw/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
-    'https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Regular.ttf',
-]
-MAX_PROMPT_CHARS = 3_500_000
+  📋 SETUP (විනාඩි 10)
 
-MODEL_PRIORITY = [
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-flash-latest',
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
-]
+  1) Firebase project එකක් සාදන්න → console.firebase.google.com
+     · Authentication → Email/Password  enable
+     · Firestore Database → Production mode → create
+     · Project settings → Web app → config copy කරන්න
+     · පහත FIREBASE_CONFIG එකට paste කරන්න
 
-st.set_page_config(
-    page_title="📚 පිරිවෙන් කාර්යාල සහයක",
-    page_icon="📚", layout="wide", initial_sidebar_state="expanded"
-)
+  2) ඇඩ්මින් ගිණුම
+     · Authentication → Users → Add user (ඊමේල් + මුරපදය)
+     · UID copy කරන්න
+     · Firestore → collection "admins" → doc id = UID → {email: "..."}
 
-st.markdown("""
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;700&display=swap" rel="stylesheet">
+  3) Firestore Rules (Firebase Console → Rules)
+     ────────────────────────────────────────
+     rules_version = '2';
+     service cloud.firestore {
+       match /databases/{database}/documents {
+         function isAdmin() {
+           return request.auth != null
+             && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+         }
+         match /documents/{docId} {
+           allow read: if true;
+           allow create, update, delete: if isAdmin();
+         }
+         match /admins/{uid} {
+           allow read: if request.auth != null && request.auth.uid == uid;
+           allow write: if false;
+         }
+         match /settings/public {
+           allow read: if true;
+           allow write: if isAdmin();
+         }
+       }
+     }
+     ────────────────────────────────────────
+
+  4) Gemini API key — aistudio.google.com/apikey
+     ඇඩ්මින් පැනලය → ⚙️ සැකසුම් → API Key එකට paste කරන්න
+
+  5) GitHub Pages
+     · ෆයිල් එක repo root එකට push කරන්න
+     · Settings → Pages → Source: main / root → Save
+     · https://<user>.github.io/<repo>/ ලෙස live වේ
+
+  ⚠️ ආරක්ෂාව: API Key එක Firestore හි settings/public එකේ තියෙන නිසා
+     දැනගත් කෙනෙකුට එය දැකිය හැක. ඒ නිසා —
+     · Gemini API key එකක් වෙනම හදලා daily quota එක limit කරන්න
+     · හෝ Cloudflare Worker proxy එකක් පාවිච්චි කරන්න (worker.js comment පහළ)
+-->
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>පිරිවෙන් AI දැනුම් පද්ධතිය</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
 <style>
-    html, body, [class*="css"], .stMarkdown, .stChatMessage {
-        font-family: 'Noto Sans Sinhala', sans-serif !important;
-    }
-    .stApp { background: #f7f8fa; }
-    section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #111827 0%, #1e293b 100%);
-    }
-    section[data-testid="stSidebar"] * { color: #e5e7eb !important; }
-    .stChatMessage[data-testid="stChatMessage"] {
-        background: white; border-radius: 12px;
-        padding: 12px 16px; border: 1px solid #e5e7eb;
-    }
-    .stTabs [data-baseweb="tab"] { font-size: 13px; }
+  :root{
+    --maroon-950:#2A0606; --maroon-900:#3F0A0A; --maroon-800:#5A1111;
+    --maroon-700:#7A1C1C; --maroon-600:#9B2A2A;
+    --gold-600:#A8861B; --gold-500:#C9A227; --gold-400:#E3BC55; --gold-300:#F3D98C;
+    --cream-50:#FDFAF3; --cream-100:#F8F1E2; --cream-200:#EFE3C9;
+  }
+  *{ -webkit-tap-highlight-color: transparent; }
+  html,body{ font-family:"Noto Sans Sinhala", system-ui, -apple-system, sans-serif; }
+  body{ background:var(--cream-50); color:var(--maroon-900); }
+  .nav-link{ display:inline-flex; align-items:center; gap:.4rem; padding:.5rem .9rem;
+    border-radius:.75rem; font-size:.9rem; font-weight:500; color:var(--maroon-700); transition:.15s; }
+  .nav-link:hover{ background:var(--cream-200); }
+  .nav-link[aria-current="page"]{ background:var(--maroon-800); color:var(--cream-50); }
+  .btn{ display:inline-flex; align-items:center; justify-content:center; gap:.45rem;
+    padding:.6rem 1.1rem; border-radius:.75rem; font-weight:600; font-size:.9rem;
+    cursor:pointer; border:none; transition:.15s; white-space:nowrap; }
+  .btn-primary{ background:var(--maroon-800); color:var(--cream-50); }
+  .btn-primary:hover{ background:var(--maroon-700); }
+  .btn-gold{ background:var(--gold-500); color:var(--maroon-950); }
+  .btn-gold:hover{ background:var(--gold-400); }
+  .btn-ghost{ background:transparent; color:var(--maroon-700); border:1px solid var(--cream-200); }
+  .btn-ghost:hover{ background:var(--cream-100); }
+  .btn:disabled{ opacity:.5; cursor:not-allowed; }
+  .field{ width:100%; padding:.65rem .85rem; border-radius:.7rem;
+    border:1px solid var(--cream-200); background:#fff;
+    font-family:inherit; font-size:.9rem; color:var(--maroon-900); }
+  .field:focus{ outline:2px solid var(--gold-400); outline-offset:-1px; border-color:var(--gold-400); }
+  .label{ display:block; font-size:.78rem; font-weight:600; color:var(--maroon-700); margin-bottom:.3rem; }
+  .card{ background:#fff; border:1px solid var(--cream-200);
+    border-radius:1rem; box-shadow:0 1px 2px rgba(42,6,6,.05); }
+  .chip{ display:inline-flex; align-items:center; gap:.3rem;
+    padding:.35rem .75rem; border-radius:999px; font-size:.78rem;
+    background:var(--cream-100); color:var(--maroon-700);
+    border:1px solid var(--cream-200); cursor:pointer; transition:.15s; }
+  .chip:hover{ background:var(--cream-200); }
+  .chip[aria-pressed="true"]{ background:var(--maroon-800); color:var(--cream-50); border-color:var(--maroon-800); }
+  .md{ font-size:.95rem; line-height:1.75; }
+  .md h1,.md h2,.md h3{ font-weight:700; color:var(--maroon-800); margin:1rem 0 .5rem; }
+  .md h1{ font-size:1.25rem; } .md h2{ font-size:1.1rem; } .md h3{ font-size:1rem; }
+  .md p{ margin:.5rem 0; }
+  .md ul,.md ol{ margin:.5rem 0 .5rem 1.25rem; }
+  .md ul{ list-style:disc; } .md ol{ list-style:decimal; }
+  .md li{ margin:.2rem 0; }
+  .md a{ color:var(--gold-600); text-decoration:underline; word-break:break-word; }
+  .md code{ background:var(--cream-100); padding:.1rem .35rem; border-radius:.35rem; font-size:.85em; }
+  .md pre{ background:var(--maroon-950); color:#f5e9d0; padding:.85rem; border-radius:.6rem; overflow-x:auto; }
+  .md pre code{ background:transparent; color:inherit; padding:0; }
+  .md blockquote{ border-left:3px solid var(--gold-400); padding-left:.75rem; color:var(--maroon-700); margin:.6rem 0; }
+  .md table{ border-collapse:collapse; width:100%; font-size:.85rem; }
+  .md th,.md td{ border:1px solid var(--cream-200); padding:.4rem .5rem; text-align:left; }
+  .dots span{ display:inline-block; width:6px; height:6px; margin:0 2px; border-radius:50%;
+    background:var(--gold-500); animation:bounce 1.2s infinite; }
+  .dots span:nth-child(2){ animation-delay:.15s } .dots span:nth-child(3){ animation-delay:.3s }
+  @keyframes bounce{ 0%,60%,100%{ transform:translateY(0); opacity:.4 } 30%{ transform:translateY(-4px); opacity:1 } }
+  .toast{ animation:slideIn .25s ease-out; }
+  @keyframes slideIn{ from{ transform:translateX(20px); opacity:0 } to{ transform:none; opacity:1 } }
+  ::-webkit-scrollbar{ width:8px; height:8px; }
+  ::-webkit-scrollbar-thumb{ background:var(--cream-200); border-radius:4px; }
+  ::-webkit-scrollbar-thumb:hover{ background:var(--gold-300); }
 </style>
-""", unsafe_allow_html=True)
-
-# ═══════════════════════════════════════════════
-# FONT
-# ═══════════════════════════════════════════════
-def ensure_font():
-    if os.path.exists(FONT_PATH) and os.path.getsize(FONT_PATH) > 1000:
-        return True
-    for url in FONT_URLS:
-        try:
-            r = requests.get(url, timeout=30, allow_redirects=True)
-            if r.status_code == 200 and len(r.content) > 1000:
-                with open(FONT_PATH, 'wb') as f:
-                    f.write(r.content)
-                return True
-        except Exception:
-            continue
-    return False
-
-# ═══════════════════════════════════════════════
-# GEMINI MODEL AUTO-DISCOVERY
-# ═══════════════════════════════════════════════
-@st.cache_data(ttl=600, show_spinner=False)
-def get_available_models(key):
-    """Query Gemini API to list models available to this API key."""
-    if not key:
-        return []
-    try:
-        url = f'https://generativelanguage.googleapis.com/v1beta/models?key={key}'
-        r = requests.get(url, timeout=20)
-        if r.status_code != 200:
-            return []
-        models = r.json().get('models', [])
-        available = []
-        for m in models:
-            name = m.get('name', '')
-            methods = m.get('supportedGenerationMethods', [])
-            if 'generateContent' not in methods:
-                continue
-            short = name.replace('models/', '')
-            low = short.lower()
-            if any(x in low for x in ['embedding', 'aqa', 'imagen', 'veo', 'learnlm']):
-                continue
-            available.append(short)
-
-        def sort_key(m):
-            if m in MODEL_PRIORITY:
-                return (0, MODEL_PRIORITY.index(m), m)
-            if 'flash' in m.lower():
-                return (1, 0, m)
-            if 'pro' in m.lower():
-                return (2, 0, m)
-            return (3, 0, m)
-
-        available.sort(key=sort_key)
-        seen = set()
-        result = []
-        for m in available:
-            if m not in seen:
-                seen.add(m)
-                result.append(m)
-        return result
-    except Exception:
-        return []
-
-def get_model_list(key):
-    models = get_available_models(key)
-    if models:
-        return models
-    return ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']
-
-# ═══════════════════════════════════════════════
-# DATABASE
-# ═══════════════════════════════════════════════
-def db():
-    conn = sqlite3.connect(DB, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-def init_db():
-    c = db()
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS students (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        student_id TEXT, name TEXT, class_name TEXT,
-        phone TEXT, discipline TEXT, source TEXT DEFAULT 'manual', created_at TEXT);
-    CREATE TABLE IF NOT EXISTS exams (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        exam_name TEXT, student_name TEXT, subject TEXT,
-        marks REAL, exam_date TEXT, source TEXT DEFAULT 'manual', created_at TEXT);
-    CREATE TABLE IF NOT EXISTS projects (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT, project_date TEXT, description TEXT,
-        source TEXT DEFAULT 'manual', created_at TEXT);
-    CREATE TABLE IF NOT EXISTS letters (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        ref_no TEXT, title TEXT, body TEXT,
-        source TEXT DEFAULT 'manual', created_at TEXT);
-    CREATE TABLE IF NOT EXISTS media (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename TEXT, file_type TEXT, text_content TEXT,
-        category TEXT DEFAULT 'general', created_at TEXT);
-    CREATE TABLE IF NOT EXISTS datasets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT, category TEXT, source_type TEXT, source_name TEXT,
-        columns TEXT, row_count INTEGER, data TEXT,
-        stats TEXT DEFAULT '{}', sample TEXT DEFAULT '[]', created_at TEXT);
-    CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY, value TEXT);
-    """)
-    for table, col, default in [
-        ('students','source',"'manual'"), ('exams','source',"'manual'"),
-        ('projects','source',"'manual'"), ('letters','source',"'manual'"),
-        ('media','category',"'general'"), ('datasets','stats',"'{}'"),
-        ('datasets','sample',"'[]'"),
-    ]:
-        try: c.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT DEFAULT {default}")
-        except sqlite3.OperationalError: pass
-    c.commit(); c.close()
-
-def get_setting(key, default=''):
-    c = db()
-    r = c.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
-    c.close()
-    return r['value'] if r else default
-
-def set_setting(key, value):
-    c = db()
-    c.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', (key, value))
-    c.commit(); c.close()
-
-init_db()
-
-# ═══════════════════════════════════════════════
-# FETCH HELPERS
-# ═══════════════════════════════════════════════
-def fetch_all(table):
-    c = db()
-    rows = [dict(r) for r in c.execute(f'SELECT * FROM {table} ORDER BY id DESC').fetchall()]
-    c.close()
-    return rows
-
-def fetch_datasets_meta(category=None):
-    c = db()
-    cols = "id, name, category, source_type, source_name, columns, row_count, stats, sample, created_at"
-    if category:
-        rows = [dict(r) for r in c.execute(
-            f'SELECT {cols} FROM datasets WHERE category=? ORDER BY id DESC', (category,)).fetchall()]
-    else:
-        rows = [dict(r) for r in c.execute(
-            f'SELECT {cols} FROM datasets ORDER BY id DESC').fetchall()]
-    c.close()
-    return rows
-
-def sidebar_stats():
-    c = db()
-    try:
-        n_ds = c.execute('SELECT COUNT(*) as n FROM datasets').fetchone()['n']
-        n_rows = c.execute('SELECT COALESCE(SUM(row_count), 0) as t FROM datasets').fetchone()['t']
-        n_pdf = c.execute('SELECT COUNT(*) as n FROM media').fetchone()['n']
-        n_stu = c.execute('SELECT COUNT(*) as n FROM students').fetchone()['n']
-        n_exm = c.execute('SELECT COUNT(*) as n FROM exams').fetchone()['n']
-    except Exception:
-        n_ds = n_rows = n_pdf = n_stu = n_exm = 0
-    c.close()
-    return {'datasets': n_ds or 0, 'total_rows': int(n_rows or 0),
-            'pdfs': n_pdf or 0, 'students': n_stu or 0, 'exams': n_exm or 0}
-
-def db_stats():
-    try:
-        size_bytes = os.path.getsize(DB) if os.path.exists(DB) else 0
-        size_mb = size_bytes / (1024 * 1024)
-        c = db()
-        tables = {}
-        for tbl in ['students','exams','projects','letters','media','datasets']:
-            try:
-                n = c.execute(f'SELECT COUNT(*) as n FROM {tbl}').fetchone()['n']
-                tables[tbl] = n
-            except Exception:
-                tables[tbl] = 0
-        try:
-            integrity = c.execute('PRAGMA integrity_check').fetchone()[0]
-        except Exception:
-            integrity = 'unknown'
-        c.close()
-        return {'size_mb': round(size_mb, 2), 'size_bytes': size_bytes,
-                'tables': tables, 'integrity': integrity}
-    except Exception as e:
-        return {'error': str(e)}
-
-# ═══════════════════════════════════════════════
-# CACHED HELPERS
-# ═══════════════════════════════════════════════
-@st.cache_data(ttl=300, show_spinner=False)
-def _dataset_rows_cached(ds_id):
-    c = db()
-    r = c.execute('SELECT data FROM datasets WHERE id=?', (ds_id,)).fetchone()
-    c.close()
-    if not r or not r['data']: return []
-    try: return json.loads(r['data'])
-    except Exception: return []
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _dataset_raw_json(ds_id):
-    c = db()
-    r = c.execute('SELECT data FROM datasets WHERE id=?', (ds_id,)).fetchone()
-    c.close()
-    return r['data'] if r and r['data'] else '[]'
-
-@st.cache_data(ttl=300, show_spinner=False)
-def _dataset_sample_cached(ds_id):
-    c = db()
-    r = c.execute('SELECT sample, data FROM datasets WHERE id=?', (ds_id,)).fetchone()
-    c.close()
-    if not r: return []
-    if r['sample']:
-        try:
-            s = json.loads(r['sample'])
-            if s: return s
-        except Exception: pass
-    if r['data']:
-        try:
-            rows = json.loads(r['data'])
-            if len(rows) <= 40: return rows
-            return rows[:20] + rows[-20:]
-        except Exception: pass
-    return []
-
-def _clear_data_caches():
-    try:
-        _dataset_rows_cached.clear()
-        _dataset_sample_cached.clear()
-        _dataset_raw_json.clear()
-        _get_full_context_json_cached.clear()
-    except Exception:
-        pass
-
-# ═══════════════════════════════════════════════
-# SAVE DATASET
-# ═══════════════════════════════════════════════
-def save_dataset(df, name, category, source_type, source_name):
-    clean = []
-    for r in df.to_dict('records'):
-        d = {}
-        for k, v in r.items():
-            try:
-                if pd.isna(v): d[str(k)] = ''; continue
-            except (TypeError, ValueError): pass
-            if hasattr(v, 'item'):
-                try: v = v.item()
-                except Exception: pass
-            if isinstance(v, (int, float, bool)): d[str(k)] = v
-            else: d[str(k)] = str(v)
-        clean.append(d)
-
-    cols_json = json.dumps([str(c) for c in df.columns], ensure_ascii=False)
-    data_json = json.dumps(clean, ensure_ascii=False, default=str)
-
-    numeric_stats = {}
-    try:
-        for col in df.columns:
-            try:
-                ns = pd.to_numeric(df[col], errors='coerce').dropna()
-                if len(ns) > 0:
-                    numeric_stats[str(col)] = {
-                        'count': int(len(ns)), 'sum': round(float(ns.sum()), 2),
-                        'avg': round(float(ns.mean()), 2),
-                        'min': round(float(ns.min()), 2), 'max': round(float(ns.max()), 2)}
-            except Exception: pass
-    except Exception: pass
-    stats_json = json.dumps(numeric_stats, ensure_ascii=False, default=str)
-
-    if len(clean) <= 40: sample = clean
-    else: sample = clean[:20] + clean[-20:]
-    sample_json = json.dumps(sample, ensure_ascii=False, default=str)
-
-    c = db()
-    cur = c.cursor()
-    cur.execute("""INSERT INTO datasets
-        (name, category, source_type, source_name, columns, row_count, data, stats, sample, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (name, category, source_type, source_name,
-         cols_json, len(clean), data_json, stats_json, sample_json,
-         datetime.now().isoformat()))
-    c.commit()
-    new_id = cur.lastrowid
-    cur.close(); c.close()
-    _clear_data_caches()
-    return new_id
-
-def delete_dataset(dsid):
-    c = db()
-    c.execute('DELETE FROM datasets WHERE id=?', (dsid,))
-    c.commit(); c.close()
-    _clear_data_caches()
-
-# ═══════════════════════════════════════════════
-# BACKUP / RESTORE
-# ═══════════════════════════════════════════════
-def create_backup():
-    try:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-            if os.path.exists(DB):
-                z.write(DB, 'pirivena.db')
-            for tbl in ['students','exams','projects','letters','media','datasets']:
-                try:
-                    rows = fetch_all(tbl)
-                    if rows:
-                        df = pd.DataFrame(rows)
-                        csv = df.to_csv(index=False).encode('utf-8-sig')
-                        z.writestr(f'csv/{tbl}.csv', csv)
-                except Exception:
-                    pass
-            meta = {
-                'backup_date': datetime.now().isoformat(),
-                'tables': {t: len(fetch_all(t)) for t in
-                          ['students','exams','projects','letters','media','datasets']},
-                'version': '2.2'
-            }
-            z.writestr('metadata.json', json.dumps(meta, ensure_ascii=False, indent=2))
-        return buf.getvalue(), None
-    except Exception as e:
-        return None, str(e)
-
-def restore_backup(zip_bytes):
-    try:
-        with zipfile.ZipFile(io.BytesIO(zip_bytes), 'r') as z:
-            if 'pirivena.db' not in z.namelist():
-                return False, "ZIP එකේ pirivena.db නෑ"
-            if os.path.exists(DB):
-                try: os.rename(DB, DB + '.old')
-                except Exception: pass
-            with open(DB, 'wb') as f:
-                f.write(z.read('pirivena.db'))
-            try:
-                if os.path.exists(DB + '.old'):
-                    os.remove(DB + '.old')
-            except Exception: pass
-            init_db()
-            _clear_data_caches()
-            return True, None
-    except Exception as e:
-        return False, str(e)
-
-# ═══════════════════════════════════════════════
-# FULL CONTEXT
-# ═══════════════════════════════════════════════
-def _get_ids_key():
-    c = db()
-    try:
-        ids = [str(r['id']) for r in c.execute('SELECT id FROM datasets ORDER BY id').fetchall()]
-        last_media = c.execute('SELECT MAX(id) as m FROM media').fetchone()['m'] or 0
-        counts = []
-        for t in ['students','exams','projects','letters']:
-            try: counts.append(str(c.execute(f'SELECT COUNT(*) as n FROM {t}').fetchone()['n']))
-            except Exception: counts.append('0')
-    except Exception:
-        ids = []; last_media = 0; counts = []
-    c.close()
-    return ",".join(ids) + "|" + str(last_media) + "|" + ",".join(counts)
-
-@st.cache_data(ttl=300, max_entries=2, show_spinner=False)
-def _get_full_context_json_cached(ids_key):
-    parts = []
-    for table in ['students', 'exams', 'projects', 'letters']:
-        rows = fetch_all(table)
-        parts.append(f'"{table}": {json.dumps(rows, ensure_ascii=False, default=str)}')
-
-    ds_parts = []
-    for ds in fetch_datasets_meta():
-        raw = _dataset_raw_json(ds['id'])
-        meta = {
-            'name': ds['name'], 'category': ds['category'],
-            'source': f"{ds['source_type']}: {ds['source_name']}",
-            'columns': json.loads(ds['columns']) if ds['columns'] else [],
-            'total_rows': ds['row_count'] or 0,
-            'numeric_stats': json.loads(ds['stats']) if ds['stats'] else {},
-        }
-        meta_json = json.dumps(meta, ensure_ascii=False, default=str)
-        ds_parts.append(meta_json[:-1] + f', "rows": {raw}}}')
-
-    pdf_parts = []
-    for m in fetch_all('media'):
-        text = m['text_content'] or ''
-        pdf_parts.append({
-            'filename': m['filename'], 'category': m['category'],
-            'total_chars': len(text), 'text': text,
-        })
-
-    result = '{"structured_tables": {' + ', '.join(parts) + '}, '
-    result += '"uploaded_datasets": [' + ', '.join(ds_parts) + '], '
-    result += '"uploaded_pdfs": ' + json.dumps(pdf_parts, ensure_ascii=False, default=str) + '}'
-    return result
-
-def build_ai_context_full():
-    return json.loads(_get_full_context_json_cached(_get_ids_key()))
-
-# ═══════════════════════════════════════════════
-# SMART SEARCH
-# ═══════════════════════════════════════════════
-def _extract_keywords(question):
-    stopwords = {'මොකද','මොනවද','කොහොමද','කීයද','කවුද','කොහෙද','කවදද','ගැන',
-                 'සඳහා','සහ','හෝ','නම්','යන','මේ','ඒ','මම','ඔයා','විස්තර','කියන්න',
-                 'දෙන්න','පෙන්වන්න','බලන්න','සියලු','හැම','the','is','are','was',
-                 'were','a','an','of','to','in','on','at','for','and','or','what',
-                 'how','when','where','who','about','tell','me','give','show','list',
-                 'all','please'}
-    words = re.findall(r'[\u0D80-\u0DFF]{2,}|[a-zA-Z]{3,}', question.lower())
-    kws = []
-    for w in words:
-        if w not in stopwords and w not in kws: kws.append(w)
-    return kws[:25]
-
-def _search_rows(rows, keywords):
-    if not keywords or not rows: return []
-    hits = []
-    for row in rows:
-        try:
-            text = ' '.join(str(v).lower() for v in row.values())
-            if any(kw in text for kw in keywords): hits.append(row)
-        except Exception: continue
-    return hits
-
-def build_ai_context_smart(question):
-    keywords = _extract_keywords(question)
-    ctx = {'question_keywords': keywords, 'structured_tables': {},
-           'uploaded_datasets': [], 'uploaded_pdfs': []}
-
-    for table in ['students', 'exams', 'projects', 'letters']:
-        rows = fetch_all(table)
-        if len(rows) <= 100:
-            ctx['structured_tables'][table] = {'total': len(rows), 'rows': rows}
-        else:
-            matched = _search_rows(rows, keywords)
-            ctx['structured_tables'][table] = {
-                'total': len(rows), 'sample': rows[:20] + rows[-20:],
-                'keyword_matched_count': len(matched),
-                'keyword_matched_rows': matched}
-
-    for ds in fetch_datasets_meta():
-        total = ds['row_count'] or 0
-        stats = json.loads(ds['stats']) if ds['stats'] else {}
-        columns = json.loads(ds['columns']) if ds['columns'] else []
-        entry = {'name': ds['name'], 'category': ds['category'],
-                 'source': f"{ds['source_type']}: {ds['source_name']}",
-                 'columns': columns, 'total_rows': total, 'numeric_stats': stats}
-        rows = _dataset_rows_cached(ds['id'])
-        if total <= 100:
-            entry['all_rows'] = rows
-        else:
-            matched = _search_rows(rows, keywords)
-            entry['sample_rows'] = rows[:20] + rows[-20:]
-            if matched:
-                entry['keyword_matched_count'] = len(matched)
-                entry['keyword_matched_rows'] = matched
-        ctx['uploaded_datasets'].append(entry)
-
-    for m in fetch_all('media'):
-        text = m['text_content'] or ''
-        entry = {'filename': m['filename'], 'category': m['category'],
-                 'total_chars': len(text)}
-        if len(text) <= 6000: entry['text'] = text
-        else:
-            chunks = [text[i:i+1800] for i in range(0, len(text), 1800)]
-            hits = [c for c in chunks if any(kw in c.lower() for kw in keywords)][:5]
-            entry['relevant_chunks'] = hits if hits else chunks[:2]
-            entry['beginning'] = text[:800]
-        ctx['uploaded_pdfs'].append(entry)
-    return ctx
-
-# ═══════════════════════════════════════════════
-# GEMINI CALLS — ✅ BUG #1 FIXED
-# ═══════════════════════════════════════════════
-def _gemini_simple_call(prompt, key, timeout=300):
-    last_err = None
-    models = get_model_list(key)
-    for model in models:
-        try:
-            url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}'
-            r = requests.post(url, json={'contents': [{'parts': [{'text': prompt}]}]},
-                              timeout=timeout)
-            if r.status_code == 200:
-                return r.json()['candidates'][0]['content']['parts'][0]['text']
-            last_err = f"{model}: HTTP {r.status_code}"
-        except Exception as e:
-            last_err = f"{model}: {e}"
-            continue
-    return f"❌ හැම model එකක්ම fail විය — {last_err}\n(Models tried: {', '.join(models[:5])}...)"
-
-def _gemini_stream_call(prompt, key, timeout=300):
-    """✅ FIX #1: Partial output එකක් ලැබුණාට පස්සේ ඊළඟ model එකට යන්නේ නෑ."""
-    last_err = None
-    models = get_model_list(key)
-    for model in models:
-        got_any = False
-        try:
-            url = (f'https://generativelanguage.googleapis.com/v1beta/'
-                   f'models/{model}:streamGenerateContent?alt=sse&key={key}')
-            r = requests.post(url, json={'contents': [{'parts': [{'text': prompt}]}]},
-                              stream=True, timeout=timeout)
-            if r.status_code != 200:
-                last_err = f"{model}: HTTP {r.status_code}"
-                continue
-            for line in r.iter_lines():
-                if not line: continue
-                try: line = line.decode('utf-8', errors='ignore')
-                except Exception: continue
-                if not line.startswith('data: '): continue
-                try:
-                    data = json.loads(line[6:])
-                    for part in data.get('candidates', [{}])[0].get('content', {}).get('parts', []):
-                        text = part.get('text', '')
-                        if text:
-                            got_any = True
-                            yield text
-                except Exception: continue
-        except Exception as e:
-            last_err = f"{model}: {e}"
-        # ✅ දැනටමත් output පෙන්නලා නම් ඊළඟ model එකට යන්නේ නෑ
-        if got_any:
-            return
-    yield f"❌ හැම model එකක්ම fail විය — {last_err}\n(Models tried: {', '.join(models[:5])}...)"
-
-def _make_full_prompt(question, context_str):
-    return f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක්.
-
-**දත්ත (සම්පූර්ණ — limit නෑ):**
-- `structured_tables` — manual entries (හැම පේළියම)
-- `uploaded_datasets` — CSV/Excel/Google Sheet (හැම තීරුවම, හැම පේළියම)
-- `uploaded_pdfs` — PDF වල සම්පූර්ණ පෙළ
-
-**නීති:**
-1. ප්‍රශ්නයට අදාළ **හැම මූලාශ්‍රයක්ම** බලන්න
-2. **හැම පේළියම තියෙනවා** — search කරලා හොයාගන්න
-3. නම්, සංඛ්‍යා, දින **නිවැරදිව** quote කරන්න
-4. Source mention කරන්න — "📊 exams table එකේ අනුව...", "📕 PDF: filename එකේ අනුව..."
-5. `numeric_stats` වල sum/avg/min/max තියෙනවා — ගණනය කරන්න
-6. දත්ත තියෙනවා නම් "නෑ" කියන්න එපා
-7. සිංහලෙන්, ව්‍යුහගතව (headings, bullets)
-
-**දත්ත:**
-{context_str}
-
-**ප්‍රශ්නය:** {question}"""
-
-def _gemini_multipass(question, context_str, key):
-    """✅ FIX #3: Error strings extracts වලට එකතු කරන්නේ නෑ."""
-    yield f"⚠️ දත්ත **{len(context_str):,}** chars — limit {MAX_PROMPT_CHARS:,}. කොටස් වලට බෙදලා විශ්ලේෂණය කරනවා...\n\n"
-    try:
-        ctx = json.loads(context_str)
-    except Exception as e:
-        yield f"❌ Context parse error: {e}"
-        return
-    chunks = []
-    for ds in ctx.get('uploaded_datasets', []):
-        rows = ds.get('rows', [])
-        if not rows:
-            chunks.append({'type': 'dataset', 'data': ds}); continue
-        row_size = len(json.dumps(rows[0], ensure_ascii=False, default=str)) if rows else 100
-        rows_per_chunk = max(50, int(MAX_PROMPT_CHARS * 0.7 / max(row_size, 100)))
-        if len(rows) <= rows_per_chunk:
-            chunks.append({'type': 'dataset', 'data': ds})
-        else:
-            for i in range(0, len(rows), rows_per_chunk):
-                batch = dict(ds)
-                batch['rows'] = rows[i:i+rows_per_chunk]
-                batch['batch_info'] = f"rows {i+1}-{min(i+rows_per_chunk, len(rows))}/{len(rows)}"
-                chunks.append({'type': 'dataset', 'data': batch})
-    for tbl, rows in ctx.get('structured_tables', {}).items():
-        if not rows: continue
-        row_size = len(json.dumps(rows[0], ensure_ascii=False, default=str)) if rows else 100
-        rows_per_chunk = max(50, int(MAX_PROMPT_CHARS * 0.7 / max(row_size, 100)))
-        if len(rows) <= rows_per_chunk:
-            chunks.append({'type': 'structured', 'table': tbl, 'data': rows})
-        else:
-            for i in range(0, len(rows), rows_per_chunk):
-                chunks.append({'type': 'structured', 'table': tbl,
-                    'data': rows[i:i+rows_per_chunk],
-                    'batch_info': f"rows {i+1}-{min(i+rows_per_chunk, len(rows))}/{len(rows)}"})
-    for pdf in ctx.get('uploaded_pdfs', []):
-        text = pdf.get('text', '')
-        if len(text) <= MAX_PROMPT_CHARS * 0.7:
-            chunks.append({'type': 'pdf', 'data': pdf})
-        else:
-            chunk_size = int(MAX_PROMPT_CHARS * 0.7)
-            for i in range(0, len(text), chunk_size):
-                batch = dict(pdf)
-                batch['text'] = text[i:i+chunk_size]
-                batch['batch_info'] = f"chars {i+1}-{min(i+chunk_size, len(text))}/{len(text)}"
-                chunks.append({'type': 'pdf', 'data': batch})
-
-    yield f"📦 **{len(chunks)}** chunks — එකින් එක extract කරනවා...\n\n"
-    extracts = []
-    for i, ch in enumerate(chunks):
-        yield f"⏳ Chunk {i+1}/{len(chunks)}...\n"
-        chunk_json = json.dumps(ch['data'], ensure_ascii=False, default=str)
-        extract_prompt = f"""You are a data extractor. Extract ALL info relevant to the question.
-
-QUESTION: {question}
-
-CHUNK {i+1}/{len(chunks)}:
-{chunk_json[:MAX_PROMPT_CHARS]}
-
-List every relevant fact: names, numbers, dates, descriptions, stats.
-If nothing relevant, respond: "No relevant data in this chunk."
-Output in Sinhala if the question is in Sinhala."""
-        try:
-            extract = _gemini_simple_call(extract_prompt, key)
-            # ✅ FIX #3: error string නම් extract එකට එකතු කරන්නේ නෑ
-            if extract.startswith("❌"):
-                extracts.append(f"[Chunk {i+1}/{len(chunks)}] ⚠️ skipped (API error)")
-            else:
-                extracts.append(f"[Chunk {i+1}/{len(chunks)}]\n{extract}")
-        except Exception as e:
-            extracts.append(f"[Chunk {i+1}/{len(chunks)}] ⚠️ skipped ({str(e)[:80]})")
-
-    combined = "\n\n".join(extracts)
-    if len(combined) > MAX_PROMPT_CHARS - 100000:
-        combined = combined[:MAX_PROMPT_CHARS - 100000]
-    yield f"\n✅ {len(chunks)} chunks extract කළා. සම්පූර්ණ පිළිතුර ලියමින්...\n\n"
-    final_prompt = f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක්.
-ප්‍රශ්නයට සම්පූර්ණ සිංහල පිළිතුරක් දෙන්න.
-
-**ප්‍රශ්නය:** {question}
-**Extracts (from {len(chunks)} data chunks):**
-{combined}
-**නීති:** හැම extract එකකින්ම තොරතුරු ගන්න. සංඛ්‍යා නිවැරදිව. Source mention. සිංහලෙන්."""
-    yield from _gemini_stream_call(final_prompt, key)
-
-def ask_gemini_full(question, key):
-    context_str = _get_full_context_json_cached(_get_ids_key())
-    if len(context_str) <= MAX_PROMPT_CHARS:
-        yield from _gemini_stream_call(_make_full_prompt(question, context_str), key)
-    else:
-        yield from _gemini_multipass(question, context_str, key)
-
-def ask_gemini_smart(question, ctx, key):
-    prompt = f"""ඔබ "පිරිවෙන් කාර්යාල සහයක" AI එකක් (Fast search).
-
-**දත්ත:**
-{json.dumps(ctx, ensure_ascii=False, default=str)[:150000]}
-
-**ප්‍රශ්නය:** {question}"""
-    yield from _gemini_stream_call(prompt, key)
-
-def simple_answer(q, full_ctx):
-    keywords = _extract_keywords(q)
-    lines = ["⚠️ **Gemini API Key නෑ** — keyword search පමණක්.\n"]
-    for tbl, rows in full_ctx.get('structured_tables', {}).items():
-        if not rows: continue
-        matched = _search_rows(rows, keywords) if keywords else []
-        to_show = matched[:20] if matched else rows[:10]
-        if to_show:
-            lines.append(f"\n📋 **{tbl}** ({len(rows)} total, {len(matched)} matches)")
-            for r in to_show:
-                items = [f"{k}: {v}" for k, v in r.items()
-                         if k not in ('id','created_at','source') and str(v)][:6]
-                lines.append("  • " + " | ".join(items))
-    for ds in full_ctx.get('uploaded_datasets', []):
-        lines.append(f"\n📦 **{ds['name']}** — {ds['total_rows']} rows")
-        if ds.get('numeric_stats'):
-            for col, s in ds['numeric_stats'].items():
-                lines.append(f"  📊 `{col}`: sum={s['sum']}, avg={s['avg']}")
-    for pdf in full_ctx.get('uploaded_pdfs', []):
-        text = pdf.get('text', '')
-        lines.append(f"\n📕 **{pdf['filename']}** ({len(text):,} chars)")
-    return '\n'.join(lines)
-
-# ═══════════════════════════════════════════════
-# VOICE
-# ═══════════════════════════════════════════════
-def speak_button(text):
-    safe = (text or '').replace('\\', '\\\\').replace('`', "'").replace('\n', ' ')[:500]
-    components.html(f"""
-    <button onclick="speak()" style="padding:8px 16px;
-        background:linear-gradient(90deg,#2563eb,#7c3aed);
-        color:white;border:none;border-radius:10px;cursor:pointer;
-        font-size:14px;font-family:sans-serif;">🔊 කියවන්න</button>
-    <script>
-    function speak() {{
-        if ('speechSynthesis' in window) {{
-            window.speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance(`{safe}`);
-            u.lang = 'si-LK'; u.rate = 1;
-            window.speechSynthesis.speak(u);
-        }} else alert('හඬ නොමැත');
-    }}
-    </script>
-    """, height=50)
-
-def transcribe_audio(audio_bytes):
-    try:
-        import speech_recognition as sr
-        r = sr.Recognizer()
-        with sr.AudioFile(io.BytesIO(audio_bytes)) as src:
-            audio = r.record(src)
-        return r.recognize_google(audio, language='si-LK'), None
-    except Exception as e:
-        return None, str(e)
-
-# ═══════════════════════════════════════════════
-# OCR + PDF
-# ═══════════════════════════════════════════════
-def ocr_image(file):
-    try:
-        import pytesseract
-        from PIL import Image
-        return pytesseract.image_to_string(Image.open(file), lang='sin+eng').strip()
-    except Exception as e:
-        return f"❌ OCR දෝෂය: {e}"
-
-def extract_pdf_text(file):
-    try:
-        file.seek(0)
-        raw = file.read()
-    except Exception as e:
-        return None, f"File read error: {e}", None
-
-    try:
-        import fitz
-        doc = fitz.open(stream=raw, filetype="pdf")
-        pages = []
-        total_chars = 0
-        for i, page in enumerate(doc):
-            try: text = page.get_text("text") or ''
-            except Exception: text = ''
-            total_chars += len(text.strip())
-            pages.append(f"--- Page {i+1} ---\n{text}")
-        doc.close()
-        result = '\n\n'.join(pages)
-        if total_chars > 20:
-            return result, None, f"pymupdf ({total_chars:,} chars)"
-    except Exception:
-        pass
-
-    try:
-        import pdfplumber
-        pages = []
-        total_chars = 0
-        with pdfplumber.open(io.BytesIO(raw)) as pdf:
-            for i, page in enumerate(pdf.pages):
-                try: text = page.extract_text() or ''
-                except Exception: text = ''
-                total_chars += len(text.strip())
-                try:
-                    tables = page.extract_tables()
-                    if tables:
-                        text += "\n\n[Tables]\n"
-                        for t in tables:
-                            for row in t:
-                                text += " | ".join(str(c or '') for c in row) + "\n"
-                except Exception: pass
-                pages.append(f"--- Page {i+1} ---\n{text}")
-        result = '\n\n'.join(pages)
-        if total_chars > 20:
-            return result, None, f"pdfplumber ({total_chars:,} chars)"
-    except Exception:
-        pass
-
-    try:
-        import fitz, pytesseract
-        from PIL import Image
-        doc = fitz.open(stream=raw, filetype="pdf")
-        pages = []
-        total_chars = 0
-        for i, page in enumerate(doc):
-            try:
-                pix = page.get_pixmap(dpi=200)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
-                text = pytesseract.image_to_string(img, lang='sin+eng') or ''
-                total_chars += len(text.strip())
-                pages.append(f"--- Page {i+1} (OCR) ---\n{text}")
-            except Exception as e:
-                pages.append(f"--- Page {i+1} (OCR failed: {e}) ---")
-        doc.close()
-        result = '\n\n'.join(pages)
-        if total_chars > 20:
-            return result, None, f"OCR ({total_chars:,} chars)"
-        else:
-            return result, "PDF එකේ text හෝ OCR පෙළක් හමු නොවීය", "ocr-empty"
-    except Exception as e:
-        return None, f"හැම method එකක්ම fail: {e}", None
-
-# ═══════════════════════════════════════════════
-# PDF GENERATION
-# ═══════════════════════════════════════════════
-def generate_pdf(filename, title, sections):
-    try:
-        from fpdf import FPDF
-        if not ensure_font(): return None, "Font download failed"
-        pdf = FPDF()
-        pdf.add_page()
-        pdf.add_font('sin', '', FONT_PATH)
-        pdf.set_font('sin', '', 18)
-        pdf.cell(0, 15, title, ln=True, align='C')
-        pdf.set_font('sin', '', 9)
-        pdf.cell(0, 6, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-                 ln=True, align='C')
-        pdf.ln(8)
-        for sec in sections:
-            if sec.get('heading'):
-                pdf.set_font('sin', '', 14)
-                pdf.set_text_color(37, 99, 235)
-                pdf.cell(0, 10, sec['heading'], ln=True)
-                pdf.set_text_color(0, 0, 0); pdf.ln(2)
-            if sec.get('text'):
-                pdf.set_font('sin', '', 11)
-                pdf.multi_cell(0, 6, str(sec['text'])); pdf.ln(4)
-            if sec.get('table'):
-                headers = sec['table'].get('headers', [])
-                rows = sec['table'].get('rows', [])
-                if headers:
-                    pdf.set_font('sin', '', 10)
-                    col_w = (pdf.w - 20) / len(headers)
-                    pdf.set_fill_color(230, 230, 230)
-                    for h in headers:
-                        pdf.cell(col_w, 8, str(h)[:30], border=1, fill=True)
-                    pdf.ln()
-                    pdf.set_font('sin', '', 9)
-                    for row in rows:
-                        for cell in row:
-                            pdf.cell(col_w, 7, str(cell)[:40], border=1)
-                        pdf.ln()
-                    pdf.ln(5)
-        return bytes(pdf.output()), None
-    except Exception as e:
-        return None, str(e)
-
-def pdf_download_button(label, filename, title, sections, key):
-    pdf_bytes, err = generate_pdf(filename, title, sections)
-    if pdf_bytes:
-        st.download_button(label, data=pdf_bytes, file_name=filename,
-                           mime='application/pdf', key=key)
-    else:
-        st.warning(f"⚠️ PDF හැදෙන්නේ නෑ: {err}")
-
-# ═══════════════════════════════════════════════
-# GOOGLE SHEETS
-# ═══════════════════════════════════════════════
-def extract_google_sheet_id(url):
-    m = re.search(r'/spreadsheets/d/([a-zA-Z0-9-_]+)', url)
-    return m.group(1) if m else None
-
-def fetch_google_sheet_all_tabs_public(sheet_id):
-    try:
-        xlsx_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx"
-        r = requests.get(xlsx_url, timeout=120)
-        if r.status_code != 200:
-            return None, f"HTTP {r.status_code} — Sheet public ද? (Anyone with link)"
-        try:
-            all_sheets = pd.read_excel(io.BytesIO(r.content), sheet_name=None, engine='openpyxl')
-        except Exception as e:
-            return None, f"XLSX parse error: {e}"
-        if not all_sheets:
-            return None, "Sheet එකේ tabs නෑ"
-        filtered = {name: df for name, df in all_sheets.items() if not df.empty}
-        if not filtered:
-            return None, "සියලු tabs හිස්"
-        return filtered, None
-    except Exception as e:
-        return None, str(e)
-
-def fetch_google_sheet_all_tabs_private(sheet_id):
-    try:
-        from google.oauth2 import service_account
-        from googleapiclient.discovery import build
-    except ImportError:
-        return None, "google-api-python-client install කරන්න (requirements.txt)"
-    try:
-        sa_json = json.loads(st.secrets["google_service_account"])
-    except Exception:
-        return None, "Streamlit Secrets එකේ 'google_service_account' නෑ"
-    try:
-        creds = service_account.Credentials.from_service_account_info(
-            sa_json,
-            scopes=['https://www.googleapis.com/auth/spreadsheets.readonly']
-        )
-        service = build('sheets', 'v4', credentials=creds)
-        meta = service.spreadsheets().get(spreadsheetId=sheet_id).execute()
-        sheets = meta.get('sheets', [])
-        if not sheets:
-            return None, "Tabs නෑ"
-        result = {}
-        for sheet in sheets:
-            title = sheet['properties']['title']
-            try:
-                vals = service.spreadsheets().values().get(
-                    spreadsheetId=sheet_id, range=title).execute().get('values', [])
-                if not vals: continue
-                headers = vals[0]
-                rows = vals[1:]
-                normalized = []
-                for row in rows:
-                    row = row + [''] * (len(headers) - len(row))
-                    normalized.append(row[:len(headers)])
-                if not normalized: continue
-                df = pd.DataFrame(normalized, columns=headers)
-                result[title] = df
-            except Exception as e:
-                result[title] = pd.DataFrame({'error': [str(e)]})
-        if not result:
-            return None, "දත්ත නෑ"
-        return result, None
-    except Exception as e:
-        return None, str(e)
-
-# ═══════════════════════════════════════════════
-# IMPORT UI — ✅ BUG #2 FIXED
-# ═══════════════════════════════════════════════
-CATEGORY_LABELS = {
-    'students': '🎓 ශිෂ්‍යයන්', 'exams': '📊 විභාග',
-    'projects': '📁 ව්‍යාපෘති', 'letters': '✉️ ලිපි', 'other': '📦 වෙනත්',
+</head>
+<body class="min-h-screen antialiased">
+
+<div id="setup-banner" class="hidden border-b-2 border-gold-500 bg-maroon-900 px-4 py-3 text-center text-sm text-cream-50">
+  ⚠️ Firebase config එක <code class="rounded bg-black/30 px-1">FIREBASE_CONFIG</code> එකට ඇතුළත් කරන්න.
+</div>
+
+<header class="sticky top-0 z-40 border-b border-cream-200 bg-white/90 backdrop-blur">
+  <div class="mx-auto flex max-w-7xl items-center gap-3 px-4 py-2.5">
+    <a href="#/chat" class="flex items-center gap-2.5">
+      <span class="grid h-10 w-10 place-items-center rounded-xl bg-maroon-800 text-lg shadow-sm">🪷</span>
+      <span class="leading-tight">
+        <span class="block text-[15px] font-bold text-maroon-900">පිරිවෙන් AI</span>
+        <span class="hidden text-[11px] text-maroon-700/70 sm:block">දැනුම් පද්ධතිය සහ සහායකයා</span>
+      </span>
+    </a>
+    <nav class="ml-auto hidden items-center gap-1 md:flex">
+      <a href="#/chat" data-route="chat" class="nav-link">🤖 සහායකයා</a>
+      <a href="#/library" data-route="library" class="nav-link">📚 පුස්තකාලය</a>
+      <a href="#/admin" data-route="admin" class="nav-link">🔐 ඇඩ්මින්</a>
+    </nav>
+    <button id="nav-toggle" class="ml-auto rounded-lg p-2 text-maroon-800 md:hidden" aria-label="මෙනුව">☰</button>
+  </div>
+  <nav id="nav-mobile" class="hidden border-t border-cream-200 bg-white px-4 py-2 md:hidden">
+    <a href="#/chat" data-route="chat" class="nav-link block">🤖 සහායකයා</a>
+    <a href="#/library" data-route="library" class="nav-link block">📚 පුස්තකාලය</a>
+    <a href="#/admin" data-route="admin" class="nav-link block">🔐 ඇඩ්මින්</a>
+  </nav>
+</header>
+
+<main>
+  <section id="view-chat" class="view mx-auto flex h-[calc(100dvh-65px)] max-w-4xl flex-col px-4">
+    <div id="chat-scroll" class="flex-1 space-y-4 overflow-y-auto py-6"></div>
+    <div class="border-t border-cream-200 bg-cream-50 pb-4 pt-3">
+      <form id="chat-form" class="flex items-end gap-2">
+        <textarea id="chat-input" rows="1" placeholder="ප්‍රශ්නයක් අසන්න… (උදා: 2026 ධර්ම පරීක්ෂණ චක්‍රලේඛයේ කරුණු මොනවද?)"
+          class="field max-h-40 flex-1 resize-none"></textarea>
+        <button type="submit" id="chat-send" class="btn btn-primary h-[46px] px-4">යවන්න ➤</button>
+      </form>
+      <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-maroon-700/80">
+        <label class="flex cursor-pointer items-center gap-1.5">
+          <input type="checkbox" id="web-toggle" class="accent-[#C9A227]" checked />
+          🌐 වෙබ් සෙවුම (Google Search Grounding)
+        </label>
+        <span id="chat-status" class="text-maroon-700/60"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-library" class="view mx-auto hidden max-w-7xl px-4 py-8">
+    <div class="mb-6">
+      <h1 class="text-2xl font-bold text-maroon-900">📚 දත්ත පුස්තකාලය</h1>
+      <p class="mt-1 text-sm text-maroon-700/80">චක්‍රලේඛ · විෂය නිර්දේශ · ගුරු මාර්ගෝපදේශ · නිවේදන</p>
+    </div>
+    <div class="card mb-5 p-4">
+      <input id="lib-search" class="field mb-3" placeholder="🔍 මාතෘකාව, අන්තර්ගතය හෝ ටැග් අනුව සොයන්න…" />
+      <div id="lib-cats" class="flex flex-wrap gap-2"></div>
+    </div>
+    <div id="lib-count" class="mb-3 text-sm text-maroon-700/70"></div>
+    <div id="lib-grid" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"></div>
+  </section>
+
+  <section id="view-admin" class="view mx-auto hidden max-w-6xl px-4 py-8">
+    <div id="admin-root"></div>
+  </section>
+</main>
+
+<div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-maroon-950/60 p-4 backdrop-blur-sm">
+  <div class="card flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden">
+    <div id="modal-head" class="flex items-start justify-between gap-4 border-b border-cream-200 p-5"></div>
+    <div id="modal-body" class="flex-1 overflow-y-auto p-5"></div>
+    <div id="modal-foot" class="flex flex-wrap gap-2 border-t border-cream-200 p-4"></div>
+  </div>
+</div>
+
+<div id="toasts" class="fixed bottom-4 right-4 z-[60] space-y-2"></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/12.11.0/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc,
+         updateDoc, deleteDoc, query, orderBy, limit, writeBatch, addDoc }
+  from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
+
+/* ═══════════════════════════════════════════════
+   ① CONFIG — මෙතන ඔබේ Firebase අගයන් දාන්න
+   ═══════════════════════════════════════════════ */
+const FIREBASE_CONFIG = {
+  apiKey:            "YOUR_API_KEY",
+  authDomain:        "YOUR_PROJECT.firebaseapp.com",
+  projectId:         "YOUR_PROJECT",
+  storageBucket:     "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "000000000000",
+  appId:             "1:000000000000:web:xxxxxxxxxxxxxxxx"
+};
+
+const CATS = [
+  { id:'circular', si:'චක්‍රලේඛ',        icon:'📜' },
+  { id:'syllabus', si:'විෂය නිර්දේශ',      icon:'📘' },
+  { id:'teacher',  si:'ගුරු මාර්ගෝපදේශ',   icon:'🧑‍🏫' },
+  { id:'notice',   si:'නිවේදන',           icon:'📢' },
+  { id:'exam',     si:'විභාග',            icon:'📝' },
+  { id:'other',    si:'වෙනත්',            icon:'📦' },
+];
+const catOf = id => CATS.find(c => c.id === id) || CATS[CATS.length - 1];
+
+const LS_DOCS = 'pirivena_docs_v1';
+const LS_TTL  = 10 * 60 * 1000;
+
+const SYSTEM_PROMPT = `ඔබ "පිරිවෙන් AI දැනුම් සහායකයා" — ශ්‍රී ලංකාවේ පිරිවෙන් අධ්‍යාපන පද්ධතිය පිළිබඳ විශේෂඥ AI සහායකයෙකි.
+
+පිළිතුරු සපයන ක්‍රමය:
+1. පළමුව "අභ්‍යන්තර දැනුම් මූලාශ්‍ර" පරීක්ෂා කරන්න. අදාළ තොරතුරු එහි ඇත්නම් එය පදනම් කරගෙන පිළිතුරු දෙන්න. එවිට අදාළ මූලාශ්‍ර අංකය [1], [2] ලෙස යෙදන්න.
+2. අභ්‍යන්තර මූලාශ්‍රවල නොමැති හෝ නවතම තොරතුරු අවශ්‍ය නම් Google Search භාවිත කරන්න. වෙබ් අඩවියෙන් ලබාගත් තොරතුරු සඳහා අදාළ URL එක සඳහන් කරන්න.
+3. මූලාශ්‍රයක් නොදැක්වීමෙන් තොරතුරු ඉදිරිපත් නොකරන්න. අනුමාන නොකරන්න.
+4. පිළිතුර අවසානයේ "📚 මූලාශ්‍ර" කොටසක් දාන්න — අභ්‍යන්තර: [1] මාතෘකාව · වෙබ්: URL.
+
+භාෂාව: සිංහල. සරල, පැහැදිලි, ව්‍යුහගත (මාතෘකා, බුලට් ලකුණු) ආකාරයෙන් ලියන්න.
+නිල පාරිභාෂිත වචන (චක්‍රලේඛ, විෂය නිර්දේශ, පිරිවෙන්, සද්ධර්මාචාර්ය, ධර්මාචාර්ය, විභාග) නිවැරදිව භාවිත කරන්න.`;
+
+/* ═══════════════════════════════════════════════
+   ② HELPERS
+   ═══════════════════════════════════════════════ */
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+function toast(msg, type = 'ok') {
+  const bg = type === 'err' ? 'bg-[#8B1A1A]' : type === 'warn' ? 'bg-[#A8861B]' : 'bg-maroon-800';
+  const el = document.createElement('div');
+  el.className = `toast ${bg} max-w-xs rounded-xl px-4 py-3 text-sm text-cream-50 shadow-lg`;
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3500);
 }
 
-def render_import_for(category):
-    t1, t2, t3 = st.tabs(["📄 CSV / Excel", "🔗 Google Sheet", "📕 PDF"])
+const fmtDate = iso => {
+  if (!iso) return '';
+  try { return new Date(iso).toLocaleDateString('si-LK', { year:'numeric', month:'short', day:'numeric' }); }
+  catch { return String(iso).slice(0, 10); }
+};
 
-    with t1:
-        st.caption("ෆයිල් එකේ **හැම තීරුවම, හැම පේළියම** as-is ගබඩා වේ.")
-        file = st.file_uploader("CSV හෝ Excel", type=['csv','xlsx','xls'],
-                                key=f"csv_up_{category}")
-        if file:
-            try:
-                if file.name.lower().endswith('.csv'):
-                    df = None
-                    for enc in ['utf-8','utf-8-sig','latin-1','cp1252']:
-                        try:
-                            file.seek(0)
-                            df = pd.read_csv(file, encoding=enc, low_memory=False)
-                            break
-                        except Exception: continue
-                    if df is None: df = pd.read_csv(file, low_memory=False)
-                    st.success(f"✅ **{len(df):,}** පේළි, **{len(df.columns)}** තීරු")
-                    st.markdown("**තීරු:** " + " · ".join(f"`{c}`" for c in df.columns[:30])
-                                + (" ..." if len(df.columns) > 30 else ""))
-                    st.dataframe(df.head(15), use_container_width=True)
-                    ds_name = st.text_input("Dataset නම",
-                        value=file.name.replace('.csv',''),
-                        key=f"dsname_{category}")
-                    cat_choice = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
-                        index=list(CATEGORY_LABELS.keys()).index(category),
-                        format_func=lambda x: CATEGORY_LABELS[x], key=f"cat_{category}")
-                    if st.button(f"💾 ගබඩා කරන්න ({len(df):,} පේළි)",
-                                 type="primary", key=f"save_csv_{category}"):
-                        with st.spinner("⏳..."):
-                            new_id = save_dataset(df, ds_name or file.name, cat_choice,
-                                'csv', file.name)
-                        st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
-                        st.balloons()
-                else:
-                    # ✅ FIX #2: .xls files සඳහා xlrd engine
-                    engine = 'xlrd' if file.name.lower().endswith('.xls') else 'openpyxl'
-                    all_sheets = pd.read_excel(file, sheet_name=None, engine=engine)
-                    st.success(f"✅ **{len(all_sheets)}** tabs හමුවිය")
-                    for sheet_name, df in all_sheets.items():
-                        if df.empty: continue
-                        with st.expander(f"📄 **{sheet_name}** — {len(df):,} පේළි, {len(df.columns)} තීරු"):
-                            st.dataframe(df.head(10), use_container_width=True)
-                            c1, c2 = st.columns(2)
-                            tab_name = c1.text_input("Dataset නම",
-                                value=f"{file.name.rsplit('.',1)[0]}_{sheet_name}",
-                                key=f"tab_name_{category}_{sheet_name}")
-                            tab_cat = c2.selectbox("Category", list(CATEGORY_LABELS.keys()),
-                                index=list(CATEGORY_LABELS.keys()).index(category),
-                                format_func=lambda x: CATEGORY_LABELS[x],
-                                key=f"tab_cat_{category}_{sheet_name}")
-                            if st.button(f"💾 {sheet_name} ගබඩා කරන්න",
-                                         type="primary", key=f"save_tab_{category}_{sheet_name}"):
-                                with st.spinner("⏳..."):
-                                    new_id = save_dataset(df, tab_name, tab_cat, 'excel', file.name)
-                                st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
-                                st.balloons()
-            except Exception as e:
-                st.error(f"❌ {e}")
+function renderMD(text) {
+  if (!text) return '';
+  let html = '';
+  try { html = marked.parse(text, { breaks: true, gfm: true }); }
+  catch { html = esc(text).replace(/\n/g, '<br>'); }
+  return DOMPurify.sanitize(html);
+}
 
-    with t2:
-        gs_mode = st.radio("**Sheet type:**",
-            ["🌐 Public (Anyone with link)", "🔐 Private (Service Account)"],
-            horizontal=True, key=f"gs_mode_{category}")
-        st.markdown("---")
+/* ═══════════════════════════════════════════════
+   ③ STATE
+   ═══════════════════════════════════════════════ */
+const state = {
+  docs: [],
+  publicSettings: { model: '', grounding: true, proxyUrl: '', geminiKey: '', siteName: 'පිරිවෙන් AI' },
+  user: null,
+  isAdmin: false,
+  chat: [],
+  busy: false,
+  libCat: 'all',
+  editingId: null,
+};
 
-        if gs_mode.startswith("🌐"):
-            st.caption("Sheet එක **Anyone with the link** ලෙස share කරන්න.")
-            url = st.text_input("Google Sheets URL (හෝ Sheet ID)",
-                key=f"gs_url_{category}",
-                placeholder="https://docs.google.com/spreadsheets/d/1ABC.../edit")
-            if url and st.button("📥 ලබාගන්න", key=f"gs_fetch_{category}"):
-                sid = extract_google_sheet_id(url)
-                if not sid: st.error("❌ Sheet ID හමු නොවීය")
-                else:
-                    with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින්..."):
-                        all_sheets, err = fetch_google_sheet_all_tabs_public(sid)
-                    if err: st.error(f"❌ {err}")
-                    else:
-                        st.session_state[f'gs_sheets_{category}'] = all_sheets
-                        st.success(f"✅ **{len(all_sheets)}** tabs: "
-                                   + ", ".join(f"`{n}`" for n in all_sheets.keys()))
-                        st.balloons()
-        else:
-            st.caption("Service account JSON — Streamlit Secrets එකේ "
-                       "`google_service_account` නමින් තියෙන්න ඕනේ.")
-            sheet_id = st.text_input("Sheet ID",
-                key=f"gs_pid_{category}",
-                placeholder="1ABC...xyz")
-            if sheet_id and st.button("📥 ලබාගන්න", key=f"gs_pfetch_{category}"):
-                with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින්..."):
-                    all_sheets, err = fetch_google_sheet_all_tabs_private(sheet_id)
-                if err: st.error(f"❌ {err}")
-                else:
-                    st.session_state[f'gs_sheets_{category}'] = all_sheets
-                    st.success(f"✅ **{len(all_sheets)}** tabs ලැබුණා")
+let app, auth, db;
 
-        if f'gs_sheets_{category}' in st.session_state:
-            all_sheets = st.session_state[f'gs_sheets_{category}']
-            st.markdown("---")
-            st.markdown(f"### 📋 **{len(all_sheets)}** tabs")
+/* ═══════════════════════════════════════════════
+   ④ FIREBASE BOOT
+   ═══════════════════════════════════════════════ */
+const configured = !FIREBASE_CONFIG.apiKey.startsWith('YOUR_');
+if (!configured) {
+  $('#setup-banner').classList.remove('hidden');
+} else {
+  app  = initializeApp(FIREBASE_CONFIG);
+  auth = getAuth(app);
+  db   = getFirestore(app);
+}
 
-            c1, c2 = st.columns(2)
-            with c1:
-                default_cat = st.selectbox("හැම tab එකකටම default category",
-                    list(CATEGORY_LABELS.keys()),
-                    index=list(CATEGORY_LABELS.keys()).index(category),
-                    format_func=lambda x: CATEGORY_LABELS[x],
-                    key=f"gs_all_cat_{category}")
-            with c2:
-                if st.button(f"💾 හැම tab එකක්ම ගබඩා කරන්න ({len(all_sheets)})",
-                             type="primary", key=f"gs_save_all_{category}"):
-                    total_imported = 0
-                    total_rows = 0
-                    progress = st.progress(0)
-                    for i, (sheet_name, df) in enumerate(all_sheets.items()):
-                        if df.empty: continue
-                        try:
-                            save_dataset(df, sheet_name, default_cat, 'google_sheet', sheet_name)
-                            total_imported += 1
-                            total_rows += len(df)
-                        except Exception as e:
-                            st.error(f"❌ {sheet_name}: {e}")
-                        progress.progress((i + 1) / len(all_sheets))
-                    progress.empty()
-                    st.success(f"✅ **{total_imported}** tabs, **{total_rows:,}** පේළි ගබඩා විය!")
-                    st.balloons()
+/* ═══════════════════════════════════════════════
+   ⑤ DATA LOADING
+   ═══════════════════════════════════════════════ */
+async function loadPublicSettings() {
+  if (!db) return;
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'public'));
+    if (snap.exists()) Object.assign(state.publicSettings, snap.data());
+  } catch (e) { console.warn('settings/public', e); }
+}
 
-            st.markdown("---")
-            st.markdown("**හෝ tab එකින් එක තෝරන්න:**")
-            for sheet_name, df in all_sheets.items():
-                if df.empty: continue
-                with st.expander(f"📄 **{sheet_name}** — {len(df):,} පේළි, {len(df.columns)} තීරු"):
-                    st.markdown("**තීරු:** " + " · ".join(f"`{c}`" for c in df.columns[:20])
-                                + (" ..." if len(df.columns) > 20 else ""))
-                    st.dataframe(df.head(10), use_container_width=True)
-                    c1, c2 = st.columns(2)
-                    tab_name = c1.text_input("Dataset නම", value=sheet_name,
-                        key=f"gst_name_{category}_{sheet_name}")
-                    tab_cat = c2.selectbox("Category", list(CATEGORY_LABELS.keys()),
-                        index=list(CATEGORY_LABELS.keys()).index(category),
-                        format_func=lambda x: CATEGORY_LABELS[x],
-                        key=f"gst_cat_{category}_{sheet_name}")
-                    if st.button(f"💾 {sheet_name} ගබඩා කරන්න",
-                                 type="primary", key=f"gst_save_{category}_{sheet_name}"):
-                        with st.spinner("⏳..."):
-                            new_id = save_dataset(df, tab_name, tab_cat,
-                                                  'google_sheet', sheet_name)
-                        st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
-                        st.balloons()
+async function loadDocs({ force = false } = {}) {
+  if (!db) return;
+  if (!force) {
+    try {
+      const c = JSON.parse(localStorage.getItem(LS_DOCS) || 'null');
+      if (c && Date.now() - c.ts < LS_TTL && Array.isArray(c.docs)) {
+        state.docs = c.docs; return;
+      }
+    } catch {}
+  }
+  const snap = await getDocs(query(collection(db, 'documents'), orderBy('createdAt', 'desc'), limit(2000)));
+  state.docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  try { localStorage.setItem(LS_DOCS, JSON.stringify({ ts: Date.now(), docs: state.docs })); } catch {}
+}
 
-    with t3:
-        st.caption("**PyMuPDF → pdfplumber → OCR** (3-layer).")
-        pdf_file = st.file_uploader("PDF තෝරන්න", type=['pdf'], key=f"pdf_up_{category}")
-        if pdf_file and st.button("📖 පෙළ උපුටා ගන්න", key=f"pdf_ext_{category}"):
-            with st.spinner("⏳ PDF කියවමින්..."):
-                text, err, method = extract_pdf_text(pdf_file)
-            if err and not text:
-                st.error(f"❌ {err}")
-            else:
-                if method:
-                    st.success(f"✅ **{method}** — **{len(text):,}** අකුරු")
-                if err: st.warning(f"⚠️ {err}")
-                sinhala = len(re.findall(r'[\u0D80-\u0DFF]', text))
-                latin = len(re.findall(r'[a-zA-Z]', text))
-                c1, c2, c3 = st.columns(3)
-                c1.metric("සිංහල", f"{sinhala:,}")
-                c2.metric("English", f"{latin:,}")
-                c3.metric("මුළු", f"{len(text):,}")
-                st.text_area("පෙරදසුන", text[:2000], height=200, disabled=True,
-                             key=f"pdf_prev_{category}")
-                cat_choice = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
-                    index=list(CATEGORY_LABELS.keys()).index(category),
-                    format_func=lambda x: CATEGORY_LABELS[x],
-                    key=f"pdfcat_{category}")
-                if st.button("💾 ගබඩා කරන්න", type="primary",
-                             key=f"pdf_save_{category}"):
-                    if len(text.strip()) < 20:
-                        st.error("❌ පෙළ ඉතා කුඩා")
-                    else:
-                        c = db()
-                        c.execute("""INSERT INTO media
-                            (filename, file_type, text_content, category, created_at)
-                            VALUES (?, ?, ?, ?, ?)""",
-                            (pdf_file.name, 'application/pdf', text, cat_choice,
-                             datetime.now().isoformat()))
-                        c.commit(); c.close()
-                        _clear_data_caches()
-                        st.success(f"✅ PDF ගබඩා විය — **{len(text):,}** අකුරු")
-                        st.balloons()
+function invalidateDocs() { try { localStorage.removeItem(LS_DOCS); } catch {} }
 
-# ═══════════════════════════════════════════════
-# DATASET CARD
-# ═══════════════════════════════════════════════
-def show_dataset_card(ds, show_delete=True):
-    cols = json.loads(ds['columns']) if ds['columns'] else []
-    with st.expander(
-        f"📦 **{ds['name']}** — {ds['row_count']:,} පේළි, {len(cols)} තීරු "
-        f"[{ds['category']} · {ds['source_type']} · {ds['created_at'][:10]}]"
-    ):
-        st.markdown(f"**මූලාශ්‍රය:** `{ds['source_name']}`")
-        st.markdown(f"**තීරු ({len(cols)}):** " + " · ".join(f"`{c}`" for c in cols))
-        st.markdown(f"**මුළු පේළි:** {ds['row_count']:,}")
-        sample = _dataset_sample_cached(ds['id'])
-        if sample:
-            st.markdown("**පෙරදසුන:**")
-            st.dataframe(pd.DataFrame(sample[:20]), use_container_width=True)
-        c1, c2 = st.columns(2)
-        with c1:
-            if st.button("📄 CSV export", key=f"csv_exp_{ds['id']}"):
-                with st.spinner("⏳..."):
-                    rows = _dataset_rows_cached(ds['id'])
-                if rows:
-                    csv_bytes = pd.DataFrame(rows).to_csv(index=False).encode('utf-8-sig')
-                    st.download_button("⬇️ බාගන්න", data=csv_bytes,
-                        file_name=f"dataset_{ds['id']}_{ds['name']}.csv",
-                        mime="text/csv", key=f"dl_ds_{ds['id']}")
-        with c2:
-            if show_delete:
-                if st.button("🗑 මකන්න", key=f"del_ds_{ds['id']}"):
-                    delete_dataset(ds['id'])
-                    st.rerun()
+/* ═══════════════════════════════════════════════
+   ⑥ ROUTING
+   ═══════════════════════════════════════════════ */
+function route() {
+  const r = (location.hash.replace(/^#\/?/, '') || 'chat').split('?')[0];
+  const view = ['chat', 'library', 'admin'].includes(r) ? r : 'chat';
+  $$('.view').forEach(v => v.classList.add('hidden'));
+  $('#view-' + view).classList.remove('hidden');
+  $$('[data-route]').forEach(a =>
+    a.setAttribute('aria-current', a.dataset.route === view ? 'page' : 'false'));
+  $('#nav-mobile').classList.add('hidden');
+  if (view === 'library') renderLibrary();
+  if (view === 'admin')   renderAdmin();
+  if (view === 'chat')    { renderChat(); setTimeout(() => $('#chat-input')?.focus(), 50); }
+}
 
-# ═══════════════════════════════════════════════
-# SIDEBAR
-# ═══════════════════════════════════════════════
-with st.sidebar:
-    st.markdown("# 📚 පිරිවෙන්")
-    st.markdown("### කාර්යාල සහයක")
-    st.markdown("---")
-    page = st.radio("මෙනුව",
-        ["🤖 AI චැට්", "🎓 ශිෂ්‍ය තොරතුරු", "📊 විභාග",
-         "📁 ව්‍යාපෘති", "✉️ ලිපි", "🖼️ ස්කෑන්",
-         "📚 සියලු දත්ත", "💾 Storage", "⚙️ සැකසුම්"],
-        label_visibility="collapsed")
-    st.markdown("---")
-    stats = sidebar_stats()
-    st.markdown("**📊 ගබඩාව**")
-    st.markdown(f"- 📦 Datasets: **{stats['datasets']}**")
-    st.markdown(f"- 📊 මුළු පේළි: **{stats['total_rows']:,}**")
-    st.markdown(f"- 📕 PDFs: **{stats['pdfs']}**")
-    st.markdown(f"- 🎓 Manual: **{stats['students']}**")
-    st.markdown(f"- 📊 විභාග: **{stats['exams']}**")
+/* ═══════════════════════════════════════════════
+   ⑦ RETRIEVAL (Hybrid RAG — internal part)
+   ═══════════════════════════════════════════════ */
+const STOP = new Set(['මොකද','මොනවද','කොහොමද','කීයද','කවුද','කොහෙද','කවදද','ගැන','සඳහා',
+  'සහ','හෝ','නම්','යන','මේ','ඒ','මම','ඔයා','විස්තර','කියන්න','දෙන්න','පෙන්වන්න',
+  'බලන්න','සියලු','හැම','the','is','are','was','were','a','an','of','to','in','on','at',
+  'for','and','or','what','how','when','where','who','about','tell','me','give','show','list','please']);
 
-# ═══════════════════════════════════════════════
-# AI CHAT — ✅ BUG #4 FIXED
-# ═══════════════════════════════════════════════
-if page == "🤖 AI චැට්":
-    st.markdown("# 🤖 AI සහායක")
+function tokenize(q) {
+  const raw = (q.toLowerCase().match(/[\u0D80-\u0DFF]{2,}|[a-z0-9]{2,}/g) || []);
+  return [...new Set(raw.filter(w => !STOP.has(w)))].slice(0, 25);
+}
 
-    mode = st.radio("**AI Mode:**",
-        ["📤 Full Data (no limits)", "🚀 Smart Search (fast)"],
-        horizontal=True, key="ai_mode")
-    full_mode = mode.startswith("📤")
+function countOcc(hay, needle) {
+  if (!needle) return 0;
+  let n = 0, i = 0;
+  while ((i = hay.indexOf(needle, i)) !== -1) { n++; i += needle.length; }
+  return n;
+}
 
-    if full_mode:
-        st.caption("✅ හැම දත්තයක්ම AI ට යවනවා — limit නෑ. ලොකු දත්ත නම් auto multipass.")
-    else:
-        st.caption("⚡ keyword search — වේගවත්.")
+function scoreDoc(d, terms) {
+  const title = (d.title || '').toLowerCase();
+  const body  = (d.content || '').toLowerCase();
+  const tags  = (d.tags || []).join(' ').toLowerCase();
+  let s = 0;
+  for (const t of terms) {
+    s += countOcc(title, t) * 8;
+    s += countOcc(body, t)  * 2;
+    s += countOcc(tags, t)  * 5;
+  }
+  return s;
+}
 
-    api_key = get_setting('gemini_key')
-    if api_key:
-        avail_models = get_model_list(api_key)
-        if avail_models:
-            st.caption(f"🤖 Active model: `{avail_models[0]}` "
-                       f"({len(avail_models)} models available)")
+function retrieveDocs(q, k = 6) {
+  if (!state.docs.length) return [];
+  const terms = tokenize(q);
+  const scored = state.docs
+    .map(d => ({ d, s: scoreDoc(d, terms) }))
+    .filter(x => x.s > 0)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, k);
+  return scored.length ? scored.map(x => x.d) : state.docs.slice(0, 4);
+}
 
-    if "messages" not in st.session_state:
-        st.session_state.messages = [{
-            "role": "assistant",
-            "content": "👋 ආයුබෝවන්! මම පිරිවෙන් කාර්යාල සහයකයා.\n\n"
-                       "📤 **Full mode:** හැම දත්තයක්ම AI ට.\n"
-                       "🚀 **Smart mode:** keyword search.\n"
-                       "📊 **Google Sheet:** Multi-tab support.\n\n"
-                       "ඕනෑම ප්‍රශ්නයක් අහන්න!"
-        }]
+/* ═══════════════════════════════════════════════
+   ⑧ GEMINI LAYER
+   ═══════════════════════════════════════════════ */
+let _models = { key: '', list: null };
 
-    for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+function modelRank(m) {
+  if (m === 'gemini-flash-latest') return 0;
+  if (/^gemini-3\.\d+-flash$/.test(m)) return 1;
+  if (m === 'gemini-2.5-flash') return 2;
+  if (m === 'gemini-2.0-flash') return 3;
+  if (/flash/.test(m)) return 4;
+  return 5;
+}
 
-    with st.expander("🎤 හඬින් අසන්න"):
-        # ✅ FIX #4: voice_counter — rerun වුණාම නැවත transcribe වෙන්නේ නෑ
-        vc = st.session_state.get('voice_counter', 0)
-        audio = (st.audio_input("හඬ පටිගත කරන්න", key=f"voice_rec_{vc}")
-                 if hasattr(st, "audio_input")
-                 else st.file_uploader("හඬ ෆයිල්", type=['wav','mp3','m4a'],
-                                       key=f"voice_up_{vc}"))
-        if audio:
-            with st.spinner("🎤 හඳුනාගනිමින්..."):
-                bytes_data = audio.read() if hasattr(audio, "read") else audio
-                text, err = transcribe_audio(bytes_data)
-            if err: st.error(f"හඬ දෝෂය: {err}")
-            elif text:
-                st.success(f"🎤 ඇසුණේ: **{text}**")
-                if st.button("➡️ යවන්න", type="primary", key=f"vsend_{vc}"):
-                    st.session_state.messages.append({"role": "user", "content": text})
-                    with st.chat_message("assistant"):
-                        key = get_setting('gemini_key')
-                        if key:
-                            if full_mode: ans = st.write_stream(ask_gemini_full(text, key))
-                            else:
-                                ctx = build_ai_context_smart(text)
-                                ans = st.write_stream(ask_gemini_smart(text, ctx, key))
-                        else:
-                            ans = simple_answer(text, build_ai_context_full())
-                            st.markdown(ans)
-                        speak_button(ans)
-                    st.session_state.messages.append({"role": "assistant", "content": ans})
-                    # ✅ FIX #4: counter එක increment කරලා widget එක reset කරනවා
-                    st.session_state['voice_counter'] = vc + 1
-                    st.rerun()
+async function getModelList() {
+  const proxy = (state.publicSettings.proxyUrl || '').trim().replace(/\/$/, '');
+  const key   = (state.publicSettings.geminiKey || '').trim();
+  const ck    = proxy || key;
+  if (_models.key === ck && _models.list) return _models.list;
 
-    prompt = st.chat_input("ප්‍රශ්නයක් අසන්න...")
-    if prompt:
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        with st.chat_message("user"): st.markdown(prompt)
-        with st.chat_message("assistant"):
-            key = get_setting('gemini_key')
-            if key:
-                if full_mode: ans = st.write_stream(ask_gemini_full(prompt, key))
-                else:
-                    ctx = build_ai_context_smart(prompt)
-                    ans = st.write_stream(ask_gemini_smart(prompt, ctx, key))
-            else:
-                ans = simple_answer(prompt, build_ai_context_full())
-                st.markdown(ans)
-            speak_button(ans)
-        st.session_state.messages.append({"role": "assistant", "content": ans})
+  let list = [];
+  try {
+    const url = proxy
+      ? `${proxy}/models`
+      : `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
+    const r = await fetch(url);
+    if (r.ok) {
+      const data = await r.json();
+      list = (data.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => m.name.replace(/^models\//, ''))
+        .filter(n => !/embedding|aqa|imagen|veo|learnlm|tts|image/i.test(n));
+    }
+  } catch (e) { /* fallback below */ }
 
-    if len(st.session_state.messages) > 1:
-        if st.button("🗑 චැට් මකන්න", key="clear_chat"):
-            st.session_state.messages = st.session_state.messages[:1]
-            st.rerun()
+  if (!list.length) list = ['gemini-flash-latest','gemini-3.5-flash','gemini-2.5-flash','gemini-2.0-flash'];
+  list.sort((a, b) => modelRank(a) - modelRank(b));
+  const pinned = state.publicSettings.model;
+  if (pinned && list.includes(pinned)) list = [pinned, ...list.filter(m => m !== pinned)];
+  _models = { key: ck, list };
+  return list;
+}
 
-# ═══════════════════════════════════════════════
-# STUDENTS
-# ═══════════════════════════════════════════════
-elif page == "🎓 ශිෂ්‍ය තොරතුරු":
-    st.markdown("# 🎓 ශිෂ්‍ය තොරතුරු")
-    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
+function buildGeminiBody(question, docs, useWeb) {
+  let ctx = '';
+  docs.forEach((d, i) => {
+    const meta = [
+      d.docNo ? `අංකය: ${d.docNo}` : '',
+      d.date ? `දිනය: ${d.date}` : '',
+      catOf(d.category).si,
+    ].filter(Boolean).join(' · ');
+    ctx += `\n[${i + 1}] ${d.title}\n(${meta})\n${(d.content || '').slice(0, 12000)}\n`;
+  });
+  const userText = `### අභ්‍යන්තර දැනුම් මූලාශ්‍ර\n${ctx || '(නොමැත)\n'}\n### ප්‍රශ්නය\n${question}`;
+  const body = {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: [{ role: 'user', parts: [{ text: userText }] }],
+    generationConfig: { temperature: 0.25, topP: 0.9, maxOutputTokens: 8192 },
+  };
+  if (useWeb) body.tools = [{ google_search: {} }];
+  return body;
+}
 
-    with tab_manual:
-        with st.form("add_student"):
-            c1, c2 = st.columns(2)
-            sid = c1.text_input("අංකය"); name = c2.text_input("නම *")
-            c1, c2 = st.columns(2)
-            cls = c1.text_input("පන්තිය"); phone = c2.text_input("දුරකථන")
-            disc = st.text_input("විනය")
-            if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not name: st.error("නම අවශ්‍යයි")
-                else:
-                    c = db()
-                    c.execute("""INSERT INTO students
-                        (student_id, name, class_name, phone, discipline, source, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (sid, name, cls, phone, disc, 'manual', datetime.now().isoformat()))
-                    c.commit(); c.close(); _clear_data_caches()
-                    st.success("✅"); st.rerun()
-        students = fetch_all('students')
-        if students:
-            st.markdown(f"### 📋 {len(students)} entries")
-            df = pd.DataFrame(students)
-            df_v = df[['student_id','name','class_name','phone','discipline']].copy()
-            df_v.columns = ['අංකය','නම','පන්තිය','දුරකථන','විනය']
-            st.dataframe(df_v, use_container_width=True, hide_index=True)
-            st.download_button("📄 CSV", df_v.to_csv(index=False).encode('utf-8-sig'),
-                               file_name="manual_students.csv", mime="text/csv")
-            for s in students:
-                c1, c2 = st.columns([5, 1])
-                c1.markdown(f"**{s['student_id']}** — {s['name']}")
-                if c2.button("🗑", key=f"del_s_{s['id']}"):
-                    c = db(); c.execute('DELETE FROM students WHERE id=?', (s['id'],))
-                    c.commit(); c.close(); _clear_data_caches(); st.rerun()
-    with tab_import: render_import_for('students')
-    with tab_data:
-        ds = fetch_datasets_meta('students')
-        if ds:
-            st.markdown(f"### 📦 {len(ds)} datasets")
-            for d in ds: show_dataset_card(d)
-        else: st.info("තවම import කරලා නෑ")
+async function* parseSSE(res) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() || '';
+    for (let line of lines) {
+      line = line.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let json;
+      try { json = JSON.parse(payload); } catch { continue; }
+      const cand = json.candidates?.[0];
+      if (!cand) continue;
+      const parts = cand.content?.parts || [];
+      for (const p of parts) if (p.text) yield { text: p.text };
+      if (cand.groundingMetadata) yield { meta: cand.groundingMetadata };
+    }
+  }
+}
 
-# ═══════════════════════════════════════════════
-# EXAMS
-# ═══════════════════════════════════════════════
-elif page == "📊 විභාග":
-    st.markdown("# 📊 විභාග")
-    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
+async function openStream(body) {
+  const proxy = (state.publicSettings.proxyUrl || '').trim().replace(/\/$/, '');
+  const key   = (state.publicSettings.geminiKey || '').trim();
+  if (!proxy && !key) {
+    throw new Error('Gemini API Key හෝ Proxy URL සකසා නැත. ඇඩ්මින් පැනලය → සැකසුම් වෙත යන්න.');
+  }
+  const models = await getModelList();
+  let lastErr;
+  for (const model of models) {
+    try {
+      const url = proxy
+        ? `${proxy}/gemini?model=${encodeURIComponent(model)}&stream=1`
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const t = await res.text().catch(() => '');
+        lastErr = new Error(`${model}: HTTP ${res.status} — ${t.slice(0, 200)}`);
+        continue;
+      }
+      return { model, stream: parseSSE(res) };
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Gemini වෙත සම්බන්ධ විය නොහැක');
+}
 
-    with tab_manual:
-        with st.form("add_exam"):
-            c1, c2 = st.columns(2)
-            ename = c1.text_input("විභාගය"); sname = c2.text_input("ශිෂ්‍යයා *")
-            c1, c2 = st.columns(2)
-            subj = c1.text_input("විෂය")
-            marks = c2.number_input("ලකුණු", 0.0, 100.0, 0.0)
-            edate = st.date_input("දිනය")
-            if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not sname: st.error("ශිෂ්‍යයා අවශ්‍යයි")
-                else:
-                    c = db()
-                    c.execute("""INSERT INTO exams
-                        (exam_name, student_name, subject, marks, exam_date, source, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                        (ename, sname, subj, marks, str(edate), 'manual',
-                         datetime.now().isoformat()))
-                    c.commit(); c.close(); _clear_data_caches()
-                    st.success("✅"); st.rerun()
-        exams = fetch_all('exams')
-        if exams:
-            try:
-                import plotly.express as px
-                has_plotly = True
-            except ImportError:
-                has_plotly = False
-            st.markdown(f"### 📋 {len(exams)} entries")
-            df = pd.DataFrame(exams)
-            df_v = df[['exam_name','student_name','subject','marks','exam_date']].copy()
-            df_v.columns = ['විභාගය','ශිෂ්‍යයා','විෂය','ලකුණු','දිනය']
-            st.dataframe(df_v, use_container_width=True, hide_index=True)
-            if len(df) > 0 and has_plotly:
-                c1, c2 = st.columns(2)
-                with c1:
-                    by_stu = df.groupby('student_name')['marks'].sum().reset_index()
-                    st.plotly_chart(px.bar(by_stu, x='student_name', y='marks',
-                                           title='ශිෂ්‍ය ලකුණු'), use_container_width=True)
-                with c2:
-                    passed = int((df['marks'] >= 35).sum())
-                    failed = int((df['marks'] < 35).sum())
-                    st.plotly_chart(px.pie(values=[passed, failed], names=['සමත්','අසමත්'],
-                                           title='සමත්/අසමත්'), use_container_width=True)
-            c1, c2 = st.columns(2)
-            c1.download_button("📄 CSV", df_v.to_csv(index=False).encode('utf-8-sig'),
-                               file_name="manual_exams.csv", mime="text/csv")
-            sections = [
-                {'heading':'සාරාංශය',
-                 'text': f'මුළු: {len(exams)}, සාමාන්‍ය: {df["marks"].mean():.1f}'},
-                {'heading':'සියලු ප්‍රතිඵල',
-                 'table': {'headers':['විභාගය','ශිෂ්‍යයා','විෂය','ලකුණු'],
-                    'rows': [[e['exam_name'], e['student_name'], e['subject'], e['marks']]
-                              for e in exams]}}
-            ]
-            with c2:
-                pdf_download_button("📕 PDF", "exams-report.pdf",
-                                     "විභාග ප්‍රතිඵල", sections, "dl_exams")
-    with tab_import: render_import_for('exams')
-    with tab_data:
-        ds = fetch_datasets_meta('exams')
-        if ds:
-            st.markdown(f"### 📦 {len(ds)} datasets")
-            for d in ds: show_dataset_card(d)
-        else: st.info("තවම import කරලා නෑ")
+/* ═══════════════════════════════════════════════
+   ⑨ CHAT
+   ═══════════════════════════════════════════════ */
+function emptyChatHTML() {
+  const chips = [
+    '2026 ධර්ම පරීක්ෂණ චක්‍රලේඛයේ කරුණු මොනවද?',
+    'පිරිවෙන් ගුරුවරයෙකුට අවශ්‍ය සුදුසුකම් මොනවද?',
+    'අලුත්ම විෂය නිර්දේශය කවදා සිට ක්‍රියාත්මකද?',
+    'පිරිවෙන් විභාග කාලසටහන',
+  ];
+  return `<div class="flex h-full flex-col items-center justify-center text-center">
+    <div class="mb-4 grid h-16 w-16 place-items-center rounded-2xl bg-maroon-800 text-3xl shadow">🪷</div>
+    <h1 class="text-xl font-bold text-maroon-900 sm:text-2xl">පිරිවෙන් AI සහායකයා</h1>
+    <p class="mt-2 max-w-md text-sm leading-relaxed text-maroon-700/80">
+      අභ්‍යන්තර දැනුම් ගබඩාව සහ නිල වෙබ් අඩවි එකට සසඳා සිංහලෙන් නිවැරදි පිළිතුරු ලබා දෙනවා.
+      සෑම පිළිතුරකටම මූලාශ්‍ර සහිතයි.
+    </p>
+    <div class="mt-6 flex flex-wrap justify-center gap-2">
+      ${chips.map(c => `<button data-action="suggest" data-q="${esc(c)}" class="chip">${esc(c)}</button>`).join('')}
+    </div>
+  </div>`;
+}
 
-# ═══════════════════════════════════════════════
-# PROJECTS
-# ═══════════════════════════════════════════════
-elif page == "📁 ව්‍යාපෘති":
-    st.markdown("# 📁 ව්‍යාපෘති")
-    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
-    with tab_manual:
-        with st.form("add_project"):
-            title = st.text_input("මාතෘකාව *")
-            pdate = st.date_input("දිනය")
-            desc = st.text_area("විස්තරය")
-            if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not title: st.error("මාතෘකාව අවශ්‍යයි")
-                else:
-                    c = db()
-                    c.execute("""INSERT INTO projects
-                        (title, project_date, description, source, created_at)
-                        VALUES (?, ?, ?, ?, ?)""",
-                        (title, str(pdate), desc, 'manual', datetime.now().isoformat()))
-                    c.commit(); c.close(); _clear_data_caches()
-                    st.success("✅"); st.rerun()
-        projects = fetch_all('projects')
-        if projects:
-            st.markdown(f"### 📋 {len(projects)} entries")
-            for p in projects:
-                with st.expander(f"📁 {p['title']} — {p['project_date']}"):
-                    st.write(p['description'] or '(විස්තර නොමැත)')
-                    if st.button("🗑", key=f"del_p_{p['id']}"):
-                        c = db(); c.execute('DELETE FROM projects WHERE id=?', (p['id'],))
-                        c.commit(); c.close(); _clear_data_caches(); st.rerun()
-    with tab_import: render_import_for('projects')
-    with tab_data:
-        ds = fetch_datasets_meta('projects')
-        if ds:
-            for d in ds: show_dataset_card(d)
-        else: st.info("තවම import කරලා නෑ")
+function bubbleHTML(m) {
+  if (m.role === 'user') {
+    return `<div class="flex justify-end">
+      <div class="max-w-[88%] rounded-2xl rounded-br-sm bg-maroon-800 px-4 py-2.5 text-[15px] leading-relaxed text-cream-50 shadow-sm">
+        ${esc(m.content).replace(/\n/g, '<br>')}</div></div>`;
+  }
+  const body = m.pending && !m.content
+    ? `<div class="dots py-1"><span></span><span></span><span></span></div>`
+    : `<div class="md" ${m.pending ? 'id="stream-md"' : ''}>${renderMD(m.content)}</div>`;
+  let cites = '';
+  if (!m.pending) {
+    const inner = (m.sources || []).length
+      ? `<div class="mt-3 border-t border-cream-200 pt-3">
+          <p class="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-maroon-700">📚 අභ්‍යන්තර මූලාශ්‍ර</p>
+          <div class="flex flex-wrap gap-1.5">
+            ${m.sources.map((s, i) => `<button data-action="open-doc" data-id="${s.id}"
+              class="chip">[${i + 1}] ${esc((s.title || '').slice(0, 42))}</button>`).join('')}
+          </div></div>` : '';
+    const web = (m.webSources || []).length
+      ? `<div class="mt-2 border-t border-cream-200 pt-3">
+          <p class="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-maroon-700">🌐 වෙබ් මූලාශ්‍ර</p>
+          <ul class="space-y-1">
+            ${m.webSources.map(w => `<li class="truncate text-xs">
+              <a href="${esc(w.uri)}" target="_blank" rel="noopener nofollow"
+                 class="text-[#A8861B] underline">${esc(w.title || w.uri)}</a></li>`).join('')}
+          </ul></div>` : '';
+    cites = inner + web;
+  }
+  return `<div class="flex gap-2.5">
+    <div class="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gold-500/20 text-sm">🪷</div>
+    <div class="card min-w-0 flex-1 px-4 py-3">${body}${cites}</div></div>`;
+}
 
-# ═══════════════════════════════════════════════
-# LETTERS
-# ═══════════════════════════════════════════════
-elif page == "✉️ ලිපි":
-    st.markdown("# ✉️ ලිපි")
-    tab_manual, tab_import, tab_data = st.tabs(["✏️ Manual", "📥 Import", "📦 Imported"])
-    with tab_manual:
-        with st.form("add_letter"):
-            c1, c2 = st.columns(2)
-            ref = c1.text_input("යොමුව"); title = c2.text_input("මාතෘකාව *")
-            body = st.text_area("අන්තර්ගතය", height=150)
-            if st.form_submit_button("💾 එකතු කරන්න", type="primary"):
-                if not title: st.error("මාතෘකාව අවශ්‍යයි")
-                else:
-                    c = db()
-                    c.execute("""INSERT INTO letters
-                        (ref_no, title, body, source, created_at)
-                        VALUES (?, ?, ?, ?, ?)""",
-                        (ref, title, body, 'manual', datetime.now().isoformat()))
-                    c.commit(); c.close(); _clear_data_caches()
-                    st.success("✅"); st.rerun()
-        letters = fetch_all('letters')
-        if letters:
-            st.markdown(f"### 📋 {len(letters)} entries")
-            for l in letters:
-                with st.expander(f"✉️ {l['ref_no']} — {l['title']}"):
-                    st.write(l['body'] or '(අන්තර්ගතය නොමැත)')
-                    if st.button("🗑", key=f"del_l_{l['id']}"):
-                        c = db(); c.execute('DELETE FROM letters WHERE id=?', (l['id'],))
-                        c.commit(); c.close(); _clear_data_caches(); st.rerun()
-    with tab_import: render_import_for('letters')
-    with tab_data:
-        ds = fetch_datasets_meta('letters')
-        if ds:
-            for d in ds: show_dataset_card(d)
-        else: st.info("තවම import කරලා නෑ")
+function renderChat() {
+  const scroll = $('#chat-scroll');
+  if (!state.chat.length) { scroll.innerHTML = emptyChatHTML(); return; }
+  scroll.innerHTML = state.chat.map(bubbleHTML).join('');
+  scroll.scrollTop = scroll.scrollHeight;
+  $('#web-toggle').checked = state.publicSettings.grounding !== false;
+}
 
-# ═══════════════════════════════════════════════
-# SCAN (OCR)
-# ═══════════════════════════════════════════════
-elif page == "🖼️ ස්කෑන්":
-    st.markdown("# 🖼️ ස්කෑන් + PDF Re-extract")
-    uploaded = st.file_uploader("📸 පින්තූරය", type=['png','jpg','jpeg'])
-    if uploaded:
-        st.image(uploaded, caption=uploaded.name, use_container_width=True)
-        if st.button("🔍 OCR කරන්න", type="primary"):
-            with st.spinner("⏳ OCR..."):
-                text = ocr_image(uploaded)
-            st.text_area("OCR ප්‍රතිඵලය", text, height=200, key="ocr_out")
-            cat = st.selectbox("Category", list(CATEGORY_LABELS.keys()),
-                                format_func=lambda x: CATEGORY_LABELS[x])
-            if st.button("💾 ගබඩා කරන්න"):
-                c = db()
-                c.execute("""INSERT INTO media
-                    (filename, file_type, text_content, category, created_at)
-                    VALUES (?, ?, ?, ?, ?)""",
-                    (uploaded.name, uploaded.type, text, cat, datetime.now().isoformat()))
-                c.commit(); c.close(); _clear_data_caches()
-                st.success("✅"); st.rerun()
+async function sendMessage(text) {
+  text = (text || '').trim();
+  if (!text || state.busy) return;
+  state.busy = true;
+  $('#chat-send').disabled = true;
+  $('#chat-input').value = '';
+  $('#chat-input').style.height = 'auto';
+  state.chat.push({ role: 'user', content: text });
+  const msg = { role: 'assistant', content: '', sources: [], webSources: [], pending: true };
+  state.chat.push(msg);
+  renderChat();
 
-    st.markdown("---")
-    st.markdown("### 📚 උඩුගත කළ PDF/ස්කෑන්")
-    media = fetch_all('media')
-    if media:
-        for m in media:
-            text = m['text_content'] or ''
-            text_len = len(text)
-            sinhala = len(re.findall(r'[\u0D80-\u0DFF]', text))
-            latin = len(re.findall(r'[a-zA-Z]', text))
-            status = "✅" if text_len > 100 and (sinhala + latin > 0) else "⚠️"
-            with st.expander(f"{status} 📕 {m['filename']} [{m['category']}] — **{text_len:,}** අකුරු"):
-                c1, c2, c3 = st.columns(3)
-                c1.metric("සිංහල", f"{sinhala:,}")
-                c2.metric("English", f"{latin:,}")
-                c3.metric("මුළු", f"{text_len:,}")
-                st.text_area("පෙළ", text[:3000], height=200, disabled=True,
-                             key=f"mv_{m['id']}")
-                st.markdown("**🔁 නැවත extract කරන්න:**")
-                new_pdf = st.file_uploader("PDF ආයෙත් upload",
-                    type=['pdf'], key=f"reext_{m['id']}")
-                c1, c2 = st.columns(2)
-                with c1:
-                    if new_pdf and st.button("🔁 Re-extract", key=f"reext_btn_{m['id']}"):
-                        with st.spinner("⏳..."):
-                            new_text, err, method = extract_pdf_text(new_pdf)
-                        if new_text and len(new_text.strip()) > 20:
-                            c = db()
-                            c.execute('UPDATE media SET text_content=? WHERE id=?',
-                                      (new_text, m['id']))
-                            c.commit(); c.close(); _clear_data_caches()
-                            st.success(f"✅ {len(new_text):,} අකුරු ({method})")
-                            st.rerun()
-                        else:
-                            st.error(f"❌ {err}")
-                with c2:
-                    if st.button("🗑 මකන්න", key=f"delmv_{m['id']}"):
-                        c = db(); c.execute('DELETE FROM media WHERE id=?', (m['id'],))
-                        c.commit(); c.close(); _clear_data_caches(); st.rerun()
-    else:
-        st.info("නැහැ")
+  const useWeb = $('#web-toggle').checked;
+  const statusEl = $('#chat-status');
+  try {
+    const docs = retrieveDocs(text);
+    msg.sources = docs.map(d => ({ id: d.id, title: d.title || 'ලේඛනය' }));
+    statusEl.textContent = `🔎 අභ්‍යන්තර මූලාශ්‍ර ${docs.length}ක් සොයාගත්තා…`;
+    const body = buildGeminiBody(text, docs, useWeb);
+    const { model, stream } = await openStream(body);
+    statusEl.textContent = `🤖 ${model} — පිළිතුරු ලියමින්…`;
+    const metaSeen = new Map();
+    for await (const chunk of stream) {
+      if (chunk.text) {
+        msg.content += chunk.text;
+        const el = $('#stream-md');
+        if (el) { el.innerHTML = renderMD(msg.content); }
+        const sc = $('#chat-scroll');
+        sc.scrollTop = sc.scrollHeight;
+      }
+      if (chunk.meta?.groundingChunks) {
+        for (const ch of chunk.meta.groundingChunks) {
+          const w = ch.web;
+          if (w?.uri && !metaSeen.has(w.uri)) metaSeen.set(w.uri, { uri: w.uri, title: w.title || w.uri });
+        }
+      }
+    }
+    msg.webSources = [...metaSeen.values()];
+    if (!msg.content) msg.content = '⚠️ පිළිතුරක් ලැබුණේ නැත. නැවත උත්සාහ කරන්න.';
+  } catch (e) {
+    msg.content = '❌ **දෝෂය:** ' + (e.message || String(e));
+  } finally {
+    msg.pending = false;
+    state.busy = false;
+    $('#chat-send').disabled = false;
+    statusEl.textContent = '';
+    renderChat();
+  }
+}
 
-# ═══════════════════════════════════════════════
-# ALL DATASETS
-# ═══════════════════════════════════════════════
-elif page == "📚 සියලු දත්ත":
-    st.markdown("# 📚 සියලු දත්ත")
-    ds_meta = fetch_datasets_meta()
-    if not ds_meta:
-        st.info("තවම datasets නෑ.")
-    else:
-        total_rows = sum(d['row_count'] or 0 for d in ds_meta)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Datasets", len(ds_meta))
-        c2.metric("මුළු පේළි", f"{total_rows:,}")
-        c3.metric("මුළු තීරු", sum(
-            len(json.loads(d['columns'])) if d['columns'] else 0 for d in ds_meta))
-        st.markdown("---")
-        cat_filter = st.selectbox("Category filter",
-            ['all'] + list(CATEGORY_LABELS.keys()),
-            format_func=lambda x: 'සියල්ල' if x == 'all' else CATEGORY_LABELS[x])
-        filtered = ds_meta if cat_filter == 'all' else fetch_datasets_meta(cat_filter)
-        st.markdown(f"### {len(filtered)} datasets")
-        for d in filtered: show_dataset_card(d)
+/* ═══════════════════════════════════════════════
+   ⑩ LIBRARY
+   ═══════════════════════════════════════════════ */
+function renderLibrary() {
+  const q = ($('#lib-search')?.value || '').trim().toLowerCase();
+  const cat = state.libCat;
+  let list = state.docs;
+  if (cat !== 'all') list = list.filter(d => (d.category || 'other') === cat);
+  if (q) {
+    list = list.filter(d =>
+      ((d.title || '') + ' ' + (d.content || '') + ' ' + (d.tags || []).join(' '))
+        .toLowerCase().includes(q));
+  }
+  const counts = {};
+  state.docs.forEach(d => { const c = d.category || 'other'; counts[c] = (counts[c] || 0) + 1; });
+  $('#lib-cats').innerHTML = [
+    `<button class="chip" data-action="lib-cat" data-cat="all" aria-pressed="${cat === 'all'}">🗂️ සියල්ල (${state.docs.length})</button>`,
+    ...CATS.map(c => `<button class="chip" data-action="lib-cat" data-cat="${c.id}" aria-pressed="${cat === c.id}">${c.icon} ${c.si} (${counts[c.id] || 0})</button>`)
+  ].join('');
+  $('#lib-count').textContent = `📄 ලේඛන ${list.length}ක් හමුවිය`;
+  $('#lib-grid').innerHTML = list.length ? list.map(d => {
+    const c = catOf(d.category);
+    const snippet = (d.content || '').replace(/\s+/g, ' ').slice(0, 140);
+    return `<article class="card flex flex-col p-4 transition hover:shadow-md">
+      <div class="mb-2 flex items-center gap-2">
+        <span class="rounded-lg bg-cream-100 px-2 py-0.5 text-[11px] font-semibold text-maroon-700">${c.icon} ${c.si}</span>
+        <span class="ml-auto text-[11px] text-maroon-700/60">${fmtDate(d.date || d.createdAt)}</span>
+      </div>
+      <h3 class="mb-1 line-clamp-2 text-[15px] font-bold leading-snug text-maroon-900">${esc(d.title || 'මාතෘකාව නොමැත')}</h3>
+      ${d.docNo ? `<p class="mb-1 text-[11px] text-maroon-700/70">අංකය: ${esc(d.docNo)}</p>` : ''}
+      <p class="mb-3 line-clamp-3 flex-1 text-[13px] leading-relaxed text-maroon-700/80">${esc(snippet)}</p>
+      <div class="flex gap-2">
+        <button class="btn btn-primary flex-1 py-1.5 text-xs" data-action="open-doc" data-id="${d.id}">කියවන්න</button>
+        ${d.pdfUrl ? `<a href="${esc(d.pdfUrl)}" target="_blank" rel="noopener" class="btn btn-ghost py-1.5 text-xs">📕 PDF</a>` : ''}
+      </div>
+    </article>`;
+  }).join('') : `<div class="col-span-full py-16 text-center text-sm text-maroon-700/60">🔍 ගැලපෙන ලේඛන නොමැත.</div>`;
+}
 
-# ═══════════════════════════════════════════════
-# STORAGE
-# ═══════════════════════════════════════════════
-elif page == "💾 Storage":
-    st.markdown("# 💾 Storage")
-    st.caption("SQLite = Google Sheet ට වඩා 1000× වේගවත්, offline, no API limits")
+/* ═══════════════════════════════════════════════
+   ⑪ DOC MODAL
+   ═══════════════════════════════════════════════ */
+function openDocModal(id) {
+  const d = state.docs.find(x => x.id === id);
+  if (!d) return;
+  const c = catOf(d.category);
+  $('#modal-head').innerHTML = `
+    <div class="min-w-0">
+      <span class="rounded-lg bg-cream-100 px-2 py-0.5 text-[11px] font-semibold text-maroon-700">${c.icon} ${c.si}</span>
+      <h2 class="mt-2 text-lg font-bold leading-snug text-maroon-900">${esc(d.title || '')}</h2>
+      <p class="mt-1 text-xs text-maroon-700/70">
+        ${d.docNo ? 'අංකය: ' + esc(d.docNo) + ' · ' : ''}
+        ${d.date ? 'දිනය: ' + esc(d.date) + ' · ' : ''}${fmtDate(d.createdAt)}
+      </p>
+    </div>
+    <button class="btn btn-ghost px-3 py-1.5" data-action="close-modal">✕</button>`;
+  $('#modal-body').innerHTML = `<div class="md">${renderMD(d.content || '(අන්තර්ගතය නොමැත)')}</div>`;
+  $('#modal-foot').innerHTML = `
+    ${d.pdfUrl ? `<a href="${esc(d.pdfUrl)}" target="_blank" rel="noopener" class="btn btn-gold">📕 PDF බාගන්න</a>` : ''}
+    ${d.sourceUrl ? `<a href="${esc(d.sourceUrl)}" target="_blank" rel="noopener" class="btn btn-ghost">🔗 මූලාශ්‍ර වෙබ් අඩවිය</a>` : ''}
+    <button class="btn btn-ghost" data-action="download-doc" data-id="${d.id}">⬇️ .md බාගන්න</button>
+    <button class="btn btn-primary" data-action="ask-doc" data-id="${d.id}">💬 මේ ගැන අහන්න</button>`;
+  const m = $('#modal');
+  m.classList.remove('hidden'); m.classList.add('flex');
+}
 
-    stats = db_stats()
-    if 'error' in stats:
-        st.error(f"❌ {stats['error']}")
-    else:
-        c1, c2, c3 = st.columns(3)
-        c1.metric("DB Size", f"{stats['size_mb']} MB")
-        c2.metric("Integrity", "✅ OK" if stats['integrity'] == 'ok' else f"⚠️ {stats['integrity']}")
-        c3.metric("DB Path", "pirivena.db")
+function closeModal() {
+  const m = $('#modal');
+  m.classList.add('hidden'); m.classList.remove('flex');
+}
 
-        st.markdown("### 📋 Table Row Counts")
-        cols = st.columns(3)
-        for i, (tbl, count) in enumerate(stats['tables'].items()):
-            with cols[i % 3]:
-                st.metric(tbl, f"{count:,}")
+/* ═══════════════════════════════════════════════
+   ⑫ ADMIN
+   ═══════════════════════════════════════════════ */
+function renderAdmin() {
+  const root = $('#admin-root');
+  if (!configured) {
+    root.innerHTML = `<div class="card p-8 text-center text-sm text-maroon-700">Firebase config එක සකසා නැත.</div>`;
+    return;
+  }
+  if (!state.user) {
+    root.innerHTML = loginHTML();
+    bindLogin();
+    return;
+  }
+  if (!state.isAdmin) {
+    root.innerHTML = `<div class="card mx-auto max-w-md p-8 text-center">
+        <div class="mb-3 text-4xl">🚫</div>
+        <h2 class="text-lg font-bold text-maroon-900">ඇඩ්මින් අවසර නැත</h2>
+        <p class="mt-2 text-sm text-maroon-700/80">
+          <code class="rounded bg-cream-100 px-1">${esc(state.user.email || '')}</code>
+          ට ඇඩ්මින් අවසර නොමැත. Firestore හි <code class="rounded bg-cream-100 px-1">admins/{uid}</code> ලේඛනයක් සාදන්න.
+        </p>
+        <button class="btn btn-ghost mt-5" data-action="sign-out">🚪 ඉවත් වන්න</button>
+      </div>`;
+    return;
+  }
+  root.innerHTML = dashboardHTML();
+  bindAdmin();
+  renderAdminDocList();
+  fillSettings();
+}
 
-        st.markdown("---")
-        st.markdown("### 📥 Backup")
-        if st.button("🗜️ Backup හදන්න", type="primary", key="create_backup"):
-            with st.spinner("⏳ Backup හදමින්..."):
-                data, err = create_backup()
-            if err: st.error(f"❌ {err}")
-            else:
-                st.session_state['backup_ready'] = data
-                st.success(f"✅ Backup ready — {len(data):,} bytes")
+function loginHTML() {
+  return `<div class="card mx-auto max-w-md p-8">
+    <div class="mb-5 text-center">
+      <div class="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-maroon-800 text-2xl">🔐</div>
+      <h2 class="text-lg font-bold text-maroon-900">ඇඩ්මින් පිවිසුම</h2>
+      <p class="mt-1 text-xs text-maroon-700/70">Firebase Authentication (Email / Password)</p>
+    </div>
+    <form id="login-form" class="space-y-3">
+      <div><label class="label">ඊමේල්</label>
+        <input id="login-email" type="email" class="field" required autocomplete="username" /></div>
+      <div><label class="label">මුරපදය</label>
+        <input id="login-pass" type="password" class="field" required autocomplete="current-password" /></div>
+      <button type="submit" class="btn btn-primary w-full">පිවිසෙන්න</button>
+      <p id="login-err" class="text-center text-xs text-[#8B1A1A]"></p>
+    </form></div>`;
+}
 
-        if 'backup_ready' in st.session_state:
-            data = st.session_state['backup_ready']
-            st.download_button(
-                "⬇️ ZIP බාගන්න", data=data,
-                file_name=f"pirivena_backup_{datetime.now().strftime('%Y%m%d_%H%M')}.zip",
-                mime="application/zip", key="dl_backup")
+function bindLogin() {
+  $('#login-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('#login-err').textContent = '';
+    try {
+      await signInWithEmailAndPassword(auth, $('#login-email').value.trim(), $('#login-pass').value);
+    } catch (err) {
+      $('#login-err').textContent = 'පිවිසීම අසාර්ථකයි — ' + (err.code || err.message);
+    }
+  });
+}
 
-        st.markdown("---")
-        st.markdown("### 📤 Restore")
-        st.caption("⚠️ Restore කළාම දැනට තියෙන data ඔක්කොම replace වෙනවා")
-        backup_file = st.file_uploader("Backup ZIP upload කරන්න",
-                                        type=['zip'], key="restore_zip")
-        if backup_file:
-            if st.checkbox("මම තහවුරු කරමි — දැනට තියෙන data replace වේ",
-                           key="confirm_restore"):
-                if st.button("⚠️ Restore කරන්න", type="primary", key="do_restore"):
-                    with st.spinner("⏳ Restore..."):
-                        ok, err = restore_backup(backup_file.read())
-                    if ok:
-                        st.success("✅ Restore විය")
-                        st.balloons()
-                    else:
-                        st.error(f"❌ {err}")
+function dashboardHTML() {
+  return `
+  <div class="mb-6 flex flex-wrap items-center gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-maroon-900">🔐 ඇඩ්මින් පුවරුව</h1>
+      <p class="text-xs text-maroon-700/70">${esc(state.user.email || '')}</p>
+    </div>
+    <button class="btn btn-ghost ml-auto" data-action="sign-out">🚪 ඉවත් වන්න</button>
+  </div>
 
-# ═══════════════════════════════════════════════
-# SETTINGS
-# ═══════════════════════════════════════════════
-elif page == "⚙️ සැකසුම්":
-    st.markdown("# ⚙️ සැකසුම්")
-    st.markdown("### 🔑 Gemini API Key")
-    current = get_setting('gemini_key')
-    key_input = st.text_input("API Key", value=current, type='password')
-    if st.button("💾 සුරකින්න", type="primary"):
-        set_setting('gemini_key', key_input.strip())
-        get_available_models.clear()
-        st.success("✅ සුරකින ලදී")
+  <div class="mb-5 flex flex-wrap gap-2">
+    <button class="chip" data-action="tab" data-tab="docs" aria-pressed="true">📝 දත්ත</button>
+    <button class="chip" data-action="tab" data-tab="import" aria-pressed="false">📥 ආනයනය</button>
+    <button class="chip" data-action="tab" data-tab="web" aria-pressed="false">🌐 වෙබ් අඩවි</button>
+    <button class="chip" data-action="tab" data-tab="settings" aria-pressed="false">⚙️ සැකසුම්</button>
+  </div>
 
-    if current:
-        st.markdown("### 🤖 ලබා ගත හැකි Gemini Models")
-        if st.button("🔄 Model ලැයිස්තුව refresh කරන්න", key="refresh_models"):
-            get_available_models.clear()
-        avail = get_model_list(current)
-        if avail:
-            st.success(f"✅ **{len(avail)}** models හමුවිය. ප්‍රථම තේරීම: `{avail[0]}`")
-            with st.expander("සියලු models බලන්න"):
-                for m in avail[:30]:
-                    st.markdown(f"- `{m}`")
-        else:
-            st.warning("⚠️ Models ලබාගන්න බැරි විය — API Key එක check කරන්න")
+  <div id="tab-docs" class="tab-panel">
+    <div class="card mb-5 p-5">
+      <h3 class="mb-4 text-base font-bold text-maroon-900" id="doc-form-title">✏️ නව ලේඛනයක්</h3>
+      <form id="doc-form" class="space-y-3">
+        <input type="hidden" id="doc-id" />
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div><label class="label">මාතෘකාව *</label><input id="doc-title" class="field" required /></div>
+          <div><label class="label">ප්‍රවර්ගය</label>
+            <select id="doc-category" class="field">
+              ${CATS.map(c => `<option value="${c.id}">${c.icon} ${c.si}</option>`).join('')}
+            </select></div>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-3">
+          <div><label class="label">චක්‍රලේඛ අංකය</label><input id="doc-no" class="field" placeholder="උදා: 2026/12" /></div>
+          <div><label class="label">දිනය</label><input id="doc-date" type="date" class="field" /></div>
+          <div><label class="label">ටැග් (කොමාවෙන්)</label><input id="doc-tags" class="field" placeholder="ධර්ම පරීක්ෂණ, විභාග" /></div>
+        </div>
+        <div><label class="label">අන්තර්ගතය *</label>
+          <textarea id="doc-content" class="field min-h-[160px] resize-y" required></textarea></div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div><label class="label">PDF සබැඳිය (optional)</label>
+            <input id="doc-pdf" class="field" placeholder="https://…/file.pdf" /></div>
+          <div><label class="label">මූලාශ්‍ර වෙබ් අඩවිය (optional)</label>
+            <input id="doc-source" class="field" placeholder="https://…" /></div>
+        </div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button type="submit" class="btn btn-primary">💾 සුරකින්න</button>
+          <button type="button" class="btn btn-ghost" data-action="reset-form">↺ හිස් කරන්න</button>
+        </div>
+      </form>
+    </div>
 
-    st.markdown(f"""
-    ---
-    ### 🤖 Gemini Models (Dynamic)
-    **models.list API** එකෙන් ඔයාගේ key එකට වැඩ කරන models ඉබේම හොයාගන්නවා.
-    - ප්‍රථම තේරීම: Flash models (වේගවත් + නොමිලේ)
-    - 404 error ආවොත් ඊළඟ model එකට auto-fallback
+    <div class="card p-5">
+      <h3 class="mb-4 text-base font-bold text-maroon-900">
+        📋 ලේඛන ලැයිස්තුව <span id="doc-total" class="text-sm font-normal text-maroon-700/60"></span>
+      </h3>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="border-b border-cream-200 text-xs text-maroon-700/70">
+            <tr><th class="py-2 pr-3">මාතෘකාව</th><th class="py-2 pr-3">ප්‍රවර්ගය</th>
+                <th class="py-2 pr-3">මූලාශ්‍රය</th><th class="py-2 pr-3">දිනය</th>
+                <th class="py-2 text-right">ක්‍රියා</th></tr>
+          </thead>
+          <tbody id="admin-doc-list"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 
-    ### 📊 Multi-tab Google Sheets
-    - **Public:** XLSX export එකෙන් හැම tab එකක්ම
-    - **Private:** Service Account (Secrets: `google_service_account`)
+  <div id="tab-import" class="tab-panel hidden space-y-5">
+    <div class="card p-5">
+      <h3 class="mb-1 text-base font-bold text-maroon-900">📄 CSV / Google Sheet</h3>
+      <p class="mb-3 text-xs text-maroon-700/70">
+        තීරු නම්: <code>title</code>, <code>content</code>, <code>category</code>,
+        <code>docNo</code>, <code>date</code>, <code>pdfUrl</code>, <code>tags</code> (සිංහල නම් — මාතෘකාව, අන්තර්ගතය — ද වැඩ කරයි)
+      </p>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div><label class="label">CSV ගොනුව</label>
+          <input id="csv-file" type="file" accept=".csv,text/csv" class="field" /></div>
+        <div><label class="label">හෝ Google Sheet Published CSV URL</label>
+          <div class="flex gap-2">
+            <input id="csv-url" class="field" placeholder="https://docs.google.com/spreadsheets/…/pub?output=csv" />
+            <button class="btn btn-ghost" data-action="load-csv-url">ලබාගන්න</button>
+          </div></div>
+      </div>
+      <p id="csv-info" class="mt-3 text-xs text-maroon-700/80"></p>
+      <button class="btn btn-primary mt-3" data-action="import-csv" disabled id="csv-import-btn">💾 ඇතුළත් කරන්න</button>
+    </div>
 
-    ### 📕 PDF Extraction (3-layer)
-    PyMuPDF → pdfplumber → Tesseract OCR
+    <div class="card p-5">
+      <h3 class="mb-1 text-base font-bold text-maroon-900">📕 PDF ගොනුවකින් පෙළ උපුටා ගැනීම</h3>
+      <p class="mb-3 text-xs text-maroon-700/70">PDF.js මඟින් බ්‍රවුසරයේම අකුරු කියවනවා (server එකක් අවශ්‍ය නැත).</p>
+      <input id="pdf-file" type="file" accept="application/pdf" class="field" />
+      <p id="pdf-info" class="mt-3 text-xs text-maroon-700/80"></p>
+      <button class="btn btn-primary mt-3" data-action="import-pdf" disabled id="pdf-import-btn">💾 ඇතුළත් කරන්න</button>
+    </div>
+  </div>
 
-    ### 📤 Full Mode
-    Limit: **{MAX_PROMPT_CHARS:,}** chars — ලොකු දත්ත auto multipass
+  <div id="tab-web" class="tab-panel hidden space-y-5">
+    <div class="card p-5">
+      <h3 class="mb-1 text-base font-bold text-maroon-900">🌐 වෙබ් අඩවියකින් තොරතුරු ලබාගැනීම</h3>
+      <p class="mb-3 text-xs text-maroon-700/70">
+        උදා: <code>https://www.moe.gov.lk/…</code> · <code>https://www.doenets.lk/…</code> · <code>https://pirivena.moe.gov.lk/…</code>
+      </p>
+      <div class="grid gap-3 sm:grid-cols-3">
+        <div class="sm:col-span-2"><label class="label">URL</label>
+          <input id="site-url" class="field" placeholder="https://…" /></div>
+        <div><label class="label">මාතෘකාව (optional)</label>
+          <input id="site-title" class="field" /></div>
+      </div>
+      <div class="mt-3 flex gap-2">
+        <button class="btn btn-primary" data-action="scrape-url">📥 ලබාගන්න</button>
+        <span id="site-info" class="self-center text-xs text-maroon-700/80"></span>
+      </div>
+    </div>
+  </div>
 
-    ### 🐛 v2.2 Fixes
-    - ✅ Stream fallback (partial output නොදෙගුණ වේ)
-    - ✅ .xls files (xlrd)
-    - ✅ Multipass error strings filter
-    - ✅ Voice rerun duplicate fix
-    """)
+  <div id="tab-settings" class="tab-panel hidden space-y-5">
+    <div class="card p-5">
+      <h3 class="mb-4 text-base font-bold text-maroon-900">⚙️ සැකසුම්</h3>
+      <div class="space-y-4">
+        <div>
+          <label class="label">Gemini API Key</label>
+          <input id="set-key" type="password" class="field" placeholder="AIza…" />
+          <p class="mt-1 text-[11px] text-maroon-700/60">
+            💡 <code>aistudio.google.com/apikey</code> වෙතින් ලබාගන්න. daily quota limit කරන ලද key එකක් පාවිච්චි කරන්න.
+          </p>
+        </div>
+        <div>
+          <label class="label">Cloudflare Worker Proxy URL (optional — වඩාත් ආරක්ෂිතයි)</label>
+          <input id="set-proxy" class="field" placeholder="https://pirivena-ai.workers.dev" />
+          <p class="mt-1 text-[11px] text-maroon-700/60">
+            මෙය සකසා ඇත්නම්, API key එක worker එකේ ආරක්ෂිතව තියෙනවා.
+          </p>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div><label class="label">Model (හිස් නම් auto-select)</label>
+            <input id="set-model" class="field" placeholder="gemini-flash-latest" /></div>
+          <div class="flex items-end">
+            <label class="flex cursor-pointer items-center gap-2 text-sm">
+              <input id="set-grounding" type="checkbox" class="accent-[#C9A227]" checked />
+              🌐 Google Search Grounding සක්‍රීය
+            </label></div>
+        </div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button class="btn btn-primary" data-action="save-settings">💾 සුරකින්න</button>
+          <button class="btn btn-ghost" data-action="test-gemini">🧪 සම්බන්ධතාවය පරීක්ෂා කරන්න</button>
+        </div>
+        <p id="set-info" class="text-xs text-maroon-700/80"></p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderAdminDocList() {
+  const tb = $('#admin-doc-list');
+  if (!tb) return;
+  $('#doc-total').textContent = `(${state.docs.length})`;
+  tb.innerHTML = state.docs.slice(0, 200).map(d => `<tr class="border-b border-cream-100">
+    <td class="max-w-[280px] truncate py-2 pr-3 font-medium">${esc(d.title || '')}</td>
+    <td class="py-2 pr-3 text-xs">${catOf(d.category).icon} ${catOf(d.category).si}</td>
+    <td class="py-2 pr-3 text-xs text-maroon-700/70">${esc(d.source || 'manual')}</td>
+    <td class="py-2 pr-3 text-xs text-maroon-700/70">${fmtDate(d.date || d.createdAt)}</td>
+    <td class="py-2 text-right">
+      <button class="chip" data-action="edit-doc" data-id="${d.id}">✏️</button>
+      <button class="chip" data-action="delete-doc" data-id="${d.id}">🗑</button>
+    </td></tr>`).join('') ||
+    `<tr><td colspan="5" class="py-8 text-center text-sm text-maroon-700/60">ලේඛන නොමැත</td></tr>`;
+}
+
+function resetDocForm() {
+  $('#doc-form').reset();
+  $('#doc-id').value = '';
+  $('#doc-form-title').textContent = '✏️ නව ලේඛනයක්';
+  state.editingId = null;
+}
+
+function loadDocIntoForm(id) {
+  const d = state.docs.find(x => x.id === id);
+  if (!d) return;
+  state.editingId = id;
+  $('#doc-id').value = id;
+  $('#doc-title').value = d.title || '';
+  $('#doc-category').value = d.category || 'other';
+  $('#doc-no').value = d.docNo || '';
+  $('#doc-date').value = (d.date || '').slice(0, 10);
+  $('#doc-tags').value = (d.tags || []).join(', ');
+  $('#doc-content').value = d.content || '';
+  $('#doc-pdf').value = d.pdfUrl || '';
+  $('#doc-source').value = d.sourceUrl || '';
+  $('#doc-form-title').textContent = '✏️ ලේඛනය සංස්කරණය';
+  $('#doc-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function saveDocForm(e) {
+  e.preventDefault();
+  const id = $('#doc-id').value;
+  const payload = {
+    title:     $('#doc-title').value.trim(),
+    category:  $('#doc-category').value,
+    docNo:     $('#doc-no').value.trim(),
+    date:      $('#doc-date').value,
+    tags:      $('#doc-tags').value.split(',').map(s => s.trim()).filter(Boolean),
+    content:   $('#doc-content').value.trim(),
+    pdfUrl:    $('#doc-pdf').value.trim(),
+    sourceUrl: $('#doc-source').value.trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (!payload.title || !payload.content) { toast('මාතෘකාව සහ අන්තර්ගතය අවශ්‍යයි', 'err'); return; }
+  try {
+    if (id) {
+      await updateDoc(doc(db, 'documents', id), payload);
+      toast('✅ යාවත්කාලීන විය');
+    } else {
+      await addDoc(collection(db, 'documents'), {
+        ...payload, source: 'manual', createdAt: new Date().toISOString(),
+      });
+      toast('✅ එකතු විය');
+    }
+    invalidateDocs();
+    await loadDocs({ force: true });
+    resetDocForm();
+    renderAdminDocList();
+  } catch (err) { toast('❌ ' + err.message, 'err'); }
+}
+
+async function deleteDocById(id) {
+  if (!confirm('මෙම ලේඛනය මකා දැමීමට අවශ්‍යද?')) return;
+  try {
+    await deleteDoc(doc(db, 'documents', id));
+    invalidateDocs();
+    await loadDocs({ force: true });
+    renderAdminDocList();
+    toast('🗑 මකා දැමුවා');
+  } catch (e) { toast('❌ ' + e.message, 'err'); }
+}
+
+/* ═══════════════════════════════════════════════
+   ⑬ INGESTION
+   ═══════════════════════════════════════════════ */
+const PROXIES = [
+  u => `https://r.jina.ai/${u}`,
+  u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+  u => u,
+];
+
+async function fetchText(url, timeout = 60000) {
+  let lastErr;
+  for (const build of PROXIES) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeout);
+      const r = await fetch(build(url), { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const text = await r.text();
+      if (text && text.length > 30) return text;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('ලබාගත නොහැක');
+}
+
+function stripHTML(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script,style,nav,footer,header,aside,noscript').forEach(n => n.remove());
+  return (doc.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function normalizeKey(k) { return String(k).toLowerCase().replace(/[\s_-]/g, ''); }
+
+const FIELD_ALIASES = {
+  title:   ['title','මාතෘකාව','name','නම','subject','විෂය','heading'],
+  content: ['content','අන්තර්ගතය','description','විස්තර','details','text','body','විස්තරය'],
+  category:['category','ප්‍රවර්ගය','type','වර්ගය'],
+  docNo:   ['docno','අංකය','number','ref','reference','refno','යොමුව'],
+  date:    ['date','දිනය','published','publisheddate'],
+  pdfUrl:  ['pdfurl','pdf','link','සබැඳිය','file'],
+  tags:    ['tags','ටැග්','keywords','tag'],
+};
+
+function findField(obj, aliases) {
+  const keys = Object.keys(obj);
+  for (const a of aliases) {
+    const hit = keys.find(k => normalizeKey(k) === normalizeKey(a));
+    if (hit) return obj[hit];
+  }
+  return undefined;
+}
+
+function rowsToDocPayloads(rows) {
+  return rows.map(row => {
+    const values = Object.values(row).filter(v => v !== '' && v != null);
+    if (!values.length) return null;
+    let title = String(findField(row, FIELD_ALIASES.title) ?? values[0] ?? '').trim();
+    let content = findField(row, FIELD_ALIASES.content);
+    if (content == null || String(content).trim() === '') {
+      content = Object.entries(row).map(([k, v]) => `${k}: ${v}`).join('\n');
+    }
+    const rawCat = String(findField(row, FIELD_ALIASES.category) ?? '').toLowerCase();
+    const cat = CATS.find(c => c.id === rawCat || rawCat.includes(c.si) || rawCat.includes(c.id)) || CATS[CATS.length - 1];
+    const tagsRaw = findField(row, FIELD_ALIASES.tags);
+    const tags = tagsRaw ? String(tagsRaw).split(/[,;|]/).map(s => s.trim()).filter(Boolean) : [];
+    return {
+      title: title || 'ලේඛනය',
+      content: String(content).trim(),
+      category: cat.id,
+      docNo: String(findField(row, FIELD_ALIASES.docNo) ?? ''),
+      date: String(findField(row, FIELD_ALIASES.date) ?? '').slice(0, 10),
+      pdfUrl: String(findField(row, FIELD_ALIASES.pdfUrl) ?? ''),
+      tags,
+      source: 'csv',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }).filter(Boolean);
+}
+
+async function batchInsert(payloads) {
+  let inserted = 0;
+  for (let i = 0; i < payloads.length; i += 400) {
+    const batch = writeBatch(db);
+    payloads.slice(i, i + 400).forEach(p => batch.set(doc(collection(db, 'documents')), p));
+    await batch.commit();
+    inserted += Math.min(400, payloads.length - i);
+  }
+  invalidateDocs();
+  await loadDocs({ force: true });
+  return inserted;
+}
+
+let csvPayloads = [];
+
+function handleCsvText(text, label) {
+  const parsed = Papa.parse(text.trim(), { header: true, skipEmptyLines: true });
+  if (parsed.errors.length && !parsed.data.length) { toast('CSV කියවීමේ දෝෂයක්', 'err'); return; }
+  csvPayloads = rowsToDocPayloads(parsed.data);
+  $('#csv-info').textContent = `📊 ${label}: පේළි ${parsed.data.length} → ලේඛන ${csvPayloads.length}ක්`;
+  $('#csv-import-btn').disabled = csvPayloads.length === 0;
+}
+
+async function importPdfFile(file) {
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  let text = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+    let pageText = '';
+    for (const item of tc.items) pageText += item.str + (item.hasEOL ? '\n' : '');
+    text += `\n--- පිටුව ${i} ---\n${pageText}\n`;
+  }
+  return { text: text.trim(), pages: pdf.numPages };
+}
+
+async function scrapeAndSave(url, titleOverride = '') {
+  const raw = await fetchText(url);
+  let text = raw;
+  let title = titleOverride;
+  if (/^Title:\s/m.test(raw.slice(0, 500))) {
+    const m = raw.match(/^Title:\s*(.+)$/m);
+    if (m && !title) title = m[1].trim();
+  }
+  if (raw.trim().startsWith('<')) {
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    if (!title) title = doc.querySelector('title')?.textContent?.trim() || url;
+    text = stripHTML(raw);
+  }
+  if (!title) title = url;
+  text = text.slice(0, 60000);
+  await addDoc(collection(db, 'documents'), {
+    title, content: text, category: 'notice',
+    docNo: '', date: '', tags: ['වෙබ්'],
+    pdfUrl: '', sourceUrl: url,
+    source: 'web', createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+  invalidateDocs();
+  await loadDocs({ force: true });
+  return { title, chars: text.length };
+}
+
+/* ═══════════════════════════════════════════════
+   ⑭ SETTINGS SAVE / TEST
+   ═══════════════════════════════════════════════ */
+function fillSettings() {
+  $('#set-proxy').value = state.publicSettings.proxyUrl || '';
+  $('#set-model').value = state.publicSettings.model || '';
+  $('#set-grounding').checked = state.publicSettings.grounding !== false;
+  $('#set-key').value = state.publicSettings.geminiKey || '';
+}
+
+async function saveSettings() {
+  try {
+    await setDoc(doc(db, 'settings', 'public'), {
+      proxyUrl:  $('#set-proxy').value.trim(),
+      model:     $('#set-model').value.trim(),
+      grounding: $('#set-grounding').checked,
+      geminiKey: $('#set-key').value.trim(),
+      siteName:  state.publicSettings.siteName || 'පිරිවෙන් AI',
+    }, { merge: true });
+    Object.assign(state.publicSettings, {
+      proxyUrl:  $('#set-proxy').value.trim(),
+      model:     $('#set-model').value.trim(),
+      grounding: $('#set-grounding').checked,
+      geminiKey: $('#set-key').value.trim(),
+    });
+    _models = { key: '', list: null };
+    toast('✅ සැකසුම් සුරකින ලදී');
+  } catch (e) { toast('❌ ' + e.message, 'err'); }
+}
+
+async function testGemini() {
+  const el = $('#set-info');
+  el.textContent = '⏳ පරීක්ෂා කරමින්…';
+  try {
+    _models = { key: '', list: null };
+    const models = await getModelList();
+    el.textContent = `✅ Models ${models.length}ක් හමුවිය. ප්‍රථමයා: ${models[0]}`;
+  } catch (e) { el.textContent = '❌ ' + e.message; }
+}
+
+/* ═══════════════════════════════════════════════
+   ⑮ EVENT DELEGATION
+   ═══════════════════════════════════════════════ */
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const { action, id } = el.dataset;
+  switch (action) {
+    case 'suggest':
+      $('#chat-input').value = el.dataset.q;
+      $('#chat-form').requestSubmit();
+      break;
+    case 'open-doc': openDocModal(id); break;
+    case 'close-modal': closeModal(); break;
+    case 'download-doc': {
+      const d = state.docs.find(x => x.id === id);
+      if (!d) break;
+      const md = `# ${d.title}\n\n${d.date ? 'දිනය: ' + d.date + '\n' : ''}${d.docNo ? 'අංකය: ' + d.docNo + '\n' : ''}\n${d.content}`;
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (d.title || 'document').replace(/[^\w\u0D80-\u0DFF]+/g, '_') + '.md';
+      a.click();
+      break;
+    }
+    case 'ask-doc': {
+      const d = state.docs.find(x => x.id === id);
+      closeModal();
+      location.hash = '#/chat';
+      setTimeout(() => {
+        $('#chat-input').value = `"${d?.title || ''}" ගැන විස්තර කියන්න`;
+        $('#chat-input').focus();
+      }, 200);
+      break;
+    }
+    case 'lib-cat': state.libCat = el.dataset.cat; renderLibrary(); break;
+    case 'sign-out': await signOut(auth); break;
+    case 'tab': {
+      $$('[data-action="tab"]').forEach(b => b.setAttribute('aria-pressed', b === el ? 'true' : 'false'));
+      $$('.tab-panel').forEach(p => p.classList.add('hidden'));
+      $('#tab-' + el.dataset.tab).classList.remove('hidden');
+      break;
+    }
+    case 'reset-form': resetDocForm(); break;
+    case 'edit-doc': loadDocIntoForm(id); break;
+    case 'delete-doc': await deleteDocById(id); break;
+    case 'load-csv-url': {
+      const url = $('#csv-url').value.trim();
+      if (!url) { toast('URL එකක් දෙන්න', 'warn'); break; }
+      el.disabled = true; el.textContent = '⏳…';
+      try {
+        const text = await fetchText(url);
+        handleCsvText(text, 'Google Sheet');
+      } catch (err) { toast('❌ ' + err.message, 'err'); }
+      el.disabled = false; el.textContent = 'ලබාගන්න';
+      break;
+    }
+    case 'import-csv': {
+      if (!csvPayloads.length) break;
+      el.disabled = true; el.textContent = '⏳ ඇතුළත් කරමින්…';
+      try {
+        const n = await batchInsert(csvPayloads);
+        toast(`✅ ලේඛන ${n}ක් ඇතුළත් විය`);
+        csvPayloads = [];
+        $('#csv-info').textContent = '';
+        renderAdminDocList();
+      } catch (err) { toast('❌ ' + err.message, 'err'); }
+      el.disabled = false; el.textContent = '💾 ඇතුළත් කරන්න';
+      break;
+    }
+    case 'import-pdf': {
+      const file = $('#pdf-file').files?.[0];
+      if (!file) break;
+      el.disabled = true; el.textContent = '⏳ උපුටා ගනිමින්…';
+      try {
+        const { text, pages } = await importPdfFile(file);
+        if (text.length < 50) throw new Error('PDF එකේ පෙළක් හමු නොවීය (scan කළ PDF ද?)');
+        await addDoc(collection(db, 'documents'), {
+          title: file.name.replace(/\.pdf$/i, ''),
+          content: text, category: 'other', docNo: '', date: '',
+          tags: [], pdfUrl: '', sourceUrl: '',
+          source: 'pdf', createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        invalidateDocs();
+        await loadDocs({ force: true });
+        toast(`✅ PDF එකෙන් අකුරු ${text.length.toLocaleString()} (පිටු ${pages}) ඇතුළත් විය`);
+        $('#pdf-info').textContent = '';
+        renderAdminDocList();
+      } catch (err) { toast('❌ ' + err.message, 'err'); }
+      el.disabled = false; el.textContent = '💾 ඇතුළත් කරන්න';
+      break;
+    }
+    case 'scrape-url': {
+      const url = $('#site-url').value.trim();
+      if (!url) { toast('URL එකක් දෙන්න', 'warn'); break; }
+      el.disabled = true; el.textContent = '⏳ ලබාගනිමින්…';
+      $('#site-info').textContent = '';
+      try {
+        const res = await scrapeAndSave(url, $('#site-title').value.trim());
+        $('#site-info').textContent = `✅ "${res.title}" — අකුරු ${res.chars.toLocaleString()}`;
+        $('#site-url').value = ''; $('#site-title').value = '';
+        renderAdminDocList();
+      } catch (err) { $('#site-info').textContent = '❌ ' + err.message; }
+      el.disabled = false; el.textContent = '📥 ලබාගන්න';
+      break;
+    }
+    case 'save-settings': await saveSettings(); break;
+    case 'test-gemini': await testGemini(); break;
+  }
+});
+
+/* ═══════════════════════════════════════════════
+   ⑯ BINDINGS
+   ═══════════════════════════════════════════════ */
+function bindAdmin() {
+  const form = $('#doc-form');
+  if (form) form.addEventListener('submit', saveDocForm);
+  const csvFile = $('#csv-file');
+  if (csvFile) csvFile.addEventListener('change', async () => {
+    const f = csvFile.files?.[0];
+    if (!f) return;
+    handleCsvText(await f.text(), f.name);
+  });
+  const pdfFile = $('#pdf-file');
+  if (pdfFile) pdfFile.addEventListener('change', async () => {
+    const f = pdfFile.files?.[0];
+    if (!f) return;
+    $('#pdf-info').textContent = '⏳ PDF කියවමින්…';
+    try {
+      const { text, pages } = await importPdfFile(f);
+      $('#pdf-info').textContent = `📕 ${f.name} — පිටු ${pages}, අකුරු ${text.length.toLocaleString()}`;
+      $('#pdf-import-btn').disabled = text.length < 50;
+    } catch (e) {
+      $('#pdf-info').textContent = '❌ ' + e.message;
+      $('#pdf-import-btn').disabled = true;
+    }
+  });
+}
+
+/* ═══════════════════════════════════════════════
+   ⑰ BOOT
+   ═══════════════════════════════════════════════ */
+async function boot() {
+  if (window.marked) marked.setOptions({ breaks: true, gfm: true });
+  if (window.DOMPurify) {
+    DOMPurify.addHook('afterSanitizeAttributes', node => {
+      if (node.tagName === 'A') {
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener nofollow');
+      }
+    });
+  }
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+  $('#nav-toggle').addEventListener('click', () => $('#nav-mobile').classList.toggle('hidden'));
+  window.addEventListener('hashchange', route);
+  const form  = $('#chat-form');
+  const input = $('#chat-input');
+  form.addEventListener('submit', e => { e.preventDefault(); sendMessage(input.value); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+  });
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  });
+  $('#lib-search').addEventListener('input', renderLibrary);
+  $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+  if (configured) {
+    onAuthStateChanged(auth, async user => {
+      state.user = user;
+      state.isAdmin = false;
+      if (user) {
+        try {
+          const s = await getDoc(doc(db, 'admins', user.uid));
+          state.isAdmin = s.exists();
+        } catch (e) { console.warn(e); }
+        _models = { key: '', list: null };
+      }
+      if (location.hash.startsWith('#/admin')) renderAdmin();
+    });
+  }
+  await loadPublicSettings();
+  try { await loadDocs(); } catch (e) { console.warn('docs', e); }
+  route();
+}
+
+boot();
+</script>
+
+<!--
+════════════════════════════════════════════════════════════════════════
+  OPTIONAL: Cloudflare Worker proxy (worker.js) — ආරක්ෂාව වැඩි කිරීමට
+════════════════════════════════════════════════════════════════════════
+
+  Deploy:  npm i -g wrangler && wrangler login
+           wrangler init pirivena-ai  →  worker.js එකට paste
+           wrangler secret put GEMINI_API_KEY  →  key එක paste
+           wrangler deploy
+
+  ලැබෙන URL එක (https://pirivena-ai.<sub>.workers.dev) ඇඩ්මින්
+  සැකසුම් වල "Proxy URL" එකට දාන්න. එවිට API Key එක බ්‍රවුසරයට
+  නොයයි — Firestore එකේ settings/public හි geminiKey හිස් කරන්න පුළුවන්.
+
+  ────────────────────────────────────────────────────────────────────
+  // worker.js
+  const CORS = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+  const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+  export default {
+    async fetch(request, env) {
+      const url = new URL(request.url);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+      if (!env.GEMINI_API_KEY) return json({ error: 'GEMINI_API_KEY secret missing' }, 500);
+      try {
+        if (url.pathname === '/models' && request.method === 'GET') {
+          const r = await fetch(`${BASE}/models?key=${env.GEMINI_API_KEY}`);
+          return new Response(await r.text(), { status: r.status,
+            headers: { 'Content-Type': 'application/json', ...CORS } });
+        }
+        if (url.pathname === '/gemini' && request.method === 'POST') {
+          const model = url.searchParams.get('model') || 'gemini-flash-latest';
+          const stream = url.searchParams.get('stream') === '1';
+          if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: 'invalid model' }, 400);
+          const upstream = stream
+            ? `${BASE}/models/${model}:streamGenerateContent?alt=sse&key=${env.GEMINI_API_KEY}`
+            : `${BASE}/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`;
+          const r = await fetch(upstream, { method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: await request.text() });
+          if (stream && r.body) return new Response(r.body, { status: r.status,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8',
+                       'Cache-Control': 'no-cache', ...CORS } });
+          return new Response(await r.text(), { status: r.status,
+            headers: { 'Content-Type': 'application/json', ...CORS } });
+        }
+        return json({ error: 'Not found' }, 404);
+      } catch (e) { return json({ error: String(e) }, 500); }
+    }
+  };
+  function json(obj, status = 200) {
+    return new Response(JSON.stringify(obj), { status,
+      headers: { 'Content-Type': 'application/json', ...CORS } });
+  }
+  ────────────────────────────────────────────────────────────────────
+-->
+</body>
+</html>
