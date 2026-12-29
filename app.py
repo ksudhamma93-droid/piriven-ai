@@ -1,48 +1,54 @@
 """
-📚 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — v3.0
-Streamlit + SQLite(FTS5) + Gemini + Google Sheets + Voice
-════════════════════════════════════════════════════════════
-✅ FTS5 (BM25) fast search — ලේඛන 500+ ක්ෂණිකව සොයයි
-✅ Metadata-only listing + pagination — library එක ඉක්මන්
-✅ GitHub auto-backup/restore — Streamlit Cloud restart වුණාම දත්ත නැති වෙන්නේ නෑ
-✅ Google Sheets — Public XLSX / CSV fallback / Service Account / auto-sync
-✅ PDF — PyMuPDF → pdfplumber → Tesseract OCR (optional)
-✅ Voice input — Gemini audio transcription → Google SR fallback
-✅ Voice output — gTTS (සිංහල) + autoplay
-✅ AI Tools — සාරාංශ, ප්‍රශ්න, පරිවර්තන, ගණකය, දින ගණනය
-✅ Dedupe (duplicate ලේඛන නොදැමේ), citations, diagnostics
+📚 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — v3.1 (Complete Fixed)
+Streamlit + SQLite(FTS5) + Gemini + Google Sheets + Voice + Tools
+════════════════════════════════════════════════════════════════
+✅ SQLite OperationalError fix (/tmp DB + safe init + corrupt auto-recovery)
+✅ FTS5 fast search (BM25) + LIKE fallback
+✅ Google Sheets (Public XLSX / CSV / Service Account / Multi-tab / Auto-sync)
+✅ PDF 3-layer extraction (PyMuPDF → pdfplumber → OCR)
+✅ Voice Input (Gemini audio → Google SR fallback)
+✅ Voice Output (gTTS Sinhala + autoplay)
+✅ AI Tools (සාරාංශ, ප්‍රශ්න, පරිවර්තන, ගණකය, දින, පෙළ විශ්ලේෂණය)
+✅ GitHub Auto-Backup / Restore
+✅ AQ. Gemini API keys (x-goog-api-key header) + UTF-8 SSE fix
 """
 import streamlit as st
-import sqlite3, json, re, os, io, base64, hashlib, ast, operator
+import sqlite3, json, re, os, io, base64, hashlib, ast, operator, tempfile, time
 from datetime import datetime, date
 import pandas as pd
 import requests
 
+# ── Optional libraries ─────────────────────────
 try:
     from bs4 import BeautifulSoup
     HAS_BS4 = True
 except Exception:
     HAS_BS4 = False
+
 try:
     import fitz  # PyMuPDF
     HAS_FITZ = True
 except Exception:
     HAS_FITZ = False
+
 try:
     import pdfplumber
     HAS_PDFPLUMBER = True
 except Exception:
     HAS_PDFPLUMBER = False
+
 try:
     from gtts import gTTS
     HAS_TTS = True
 except Exception:
     HAS_TTS = False
+
 try:
     import speech_recognition as sr
     HAS_SR = True
 except Exception:
     HAS_SR = False
+
 try:
     import pytesseract
     from PIL import Image
@@ -54,9 +60,6 @@ except Exception:
 # ═══════════════════════════════════════════════
 # CONFIG
 # ═══════════════════════════════════════════════
-DB_PATH = os.environ.get("PIRIVENA_DB_PATH", "pirivena.db")
-FTS_ENABLED = True
-
 CATEGORIES = {
     "circular": "📜 චක්‍රලේඛ",
     "syllabus": "📘 විෂය නිර්දේශ",
@@ -66,7 +69,7 @@ CATEGORIES = {
     "other":    "📦 වෙනත්",
 }
 
-UA = {"User-Agent": "Mozilla/5.0 (compatible; PirivenaAI/3.0)"}
+UA = {"User-Agent": "Mozilla/5.0 (compatible; PirivenaAI/3.1)"}
 
 SYSTEM_PROMPT = """ඔබ "පිරිවෙන් AI දැනුම් සහායකයා" — ශ්‍රී ලංකාවේ පිරිවෙන් අධ්‍යාපන පද්ධතිය පිළිබඳ විශේෂඥ AI සහායකයෙකි.
 
@@ -97,10 +100,10 @@ WELCOME = {
 # ═══════════════════════════════════════════════
 def _secret(name, default=""):
     try:
-        v = st.secrets[name]
-        return v
+        return st.secrets[name]
     except Exception:
         return os.environ.get(name.upper(), default)
+
 
 def _clean_key(raw):
     if not raw:
@@ -108,14 +111,15 @@ def _clean_key(raw):
     s = str(raw).replace("\\n", "").replace("\r", "").replace("\n", "")
     return "".join(s.split()).strip()
 
+
 ADMIN_USERNAME = str(_secret("admin_username", "admin"))
 ADMIN_PASSWORD = str(_secret("admin_password", "pirivena123"))
 GEMINI_API_KEY = _clean_key(_secret("gemini_api_key", ""))
 
-GH_TOKEN = str(_secret("github_token", "") or "")
-GH_REPO = str(_secret("github_repo", "") or "")
-GH_PATH = str(_secret("github_db_path", "pirivena.db") or "pirivena.db")
-GH_BRANCH = str(_secret("github_branch", "main") or "main")
+GH_TOKEN = str(_secret("github_token", "") or "").strip()
+GH_REPO = str(_secret("github_repo", "") or "").strip()
+GH_PATH = str(_secret("github_db_path", "pirivena.db") or "pirivena.db").strip()
+GH_BRANCH = str(_secret("github_branch", "main") or "main").strip()
 
 
 def _service_account_info():
@@ -124,10 +128,7 @@ def _service_account_info():
     except Exception:
         return None
     try:
-        if isinstance(sa, str):
-            info = json.loads(sa)
-        else:
-            info = json.loads(json.dumps(dict(sa)))
+        info = json.loads(sa) if isinstance(sa, str) else json.loads(json.dumps(dict(sa)))
         if "private_key" in info:
             info["private_key"] = info["private_key"].replace("\\n", "\n")
         return info
@@ -136,85 +137,85 @@ def _service_account_info():
 
 
 # ═══════════════════════════════════════════════
-# DATABASE
+# DATABASE PATH + SAFE INIT
 # ═══════════════════════════════════════════════
+def _is_writable_dir(path):
+    try:
+        if not path or not os.path.isdir(path):
+            return False
+        test = os.path.join(path, f".write_test_{os.getpid()}")
+        with open(test, "w") as f:
+            f.write("ok")
+        os.remove(test)
+        return True
+    except Exception:
+        return False
+
+
+def _resolve_db_path():
+    env_path = os.environ.get("PIRIVENA_DB_PATH")
+    if env_path:
+        parent = os.path.dirname(env_path) or "."
+        if _is_writable_dir(parent):
+            return env_path
+    # Streamlit Cloud: /mount/src sometimes read-only or locked → use /tmp
+    tmp_dir = tempfile.gettempdir()
+    if _is_writable_dir(tmp_dir):
+        return os.path.join(tmp_dir, "pirivena.db")
+    if _is_writable_dir(os.getcwd()):
+        return os.path.join(os.getcwd(), "pirivena.db")
+    return ":memory:"
+
+
+DB_PATH = _resolve_db_path()
+FTS_ENABLED = False
+
+TABLES_SQL = [
+    """CREATE TABLE IF NOT EXISTS documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        category TEXT DEFAULT 'other',
+        doc_no TEXT DEFAULT '',
+        date TEXT DEFAULT '',
+        tags TEXT DEFAULT '',
+        pdf_url TEXT DEFAULT '',
+        source_url TEXT DEFAULT '',
+        source TEXT DEFAULT 'manual',
+        content_hash TEXT DEFAULT '',
+        content_len INTEGER DEFAULT 0,
+        created_at TEXT,
+        updated_at TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category)",
+    "CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash)",
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
+    "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)",
+    """CREATE TABLE IF NOT EXISTS sheet_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sheet_id TEXT NOT NULL,
+        label TEXT DEFAULT '',
+        mode TEXT DEFAULT 'public',
+        default_category TEXT DEFAULT '',
+        auto_sync INTEGER DEFAULT 1,
+        last_sync TEXT DEFAULT '',
+        created_at TEXT
+    )""",
+]
+
+
 @st.cache_resource(show_spinner=False)
 def _db_conn():
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-    except Exception:
-        pass
+    if DB_PATH != ":memory:":
+        for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=5000"):
+            try:
+                conn.execute(pragma)
+            except Exception:
+                pass
     return conn
-
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS documents (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    content TEXT NOT NULL,
-    category TEXT DEFAULT 'other',
-    doc_no TEXT DEFAULT '',
-    date TEXT DEFAULT '',
-    tags TEXT DEFAULT '',
-    pdf_url TEXT DEFAULT '',
-    source_url TEXT DEFAULT '',
-    source TEXT DEFAULT 'manual',
-    content_hash TEXT DEFAULT '',
-    content_len INTEGER DEFAULT 0,
-    created_at TEXT,
-    updated_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category);
-CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash);
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS sheet_sources (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sheet_id TEXT NOT NULL,
-    label TEXT DEFAULT '',
-    mode TEXT DEFAULT 'public',
-    default_category TEXT DEFAULT '',
-    auto_sync INTEGER DEFAULT 1,
-    last_sync TEXT DEFAULT '',
-    created_at TEXT,
-    UNIQUE(sheet_id, mode)
-);
-"""
-
-
-def _setup_fts(conn):
-    global FTS_ENABLED
-    try:
-        conn.execute("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
-                title, content, tags,
-                content='documents', content_rowid='id',
-                tokenize="unicode61 categories 'L* N* Co Mn Mc'"
-            )
-        """)
-        conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_ai AFTER INSERT ON documents BEGIN
-            INSERT INTO documents_fts(rowid, title, content, tags)
-            VALUES (new.id, new.title, new.content, new.tags); END""")
-        conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_ad AFTER DELETE ON documents BEGIN
-            INSERT INTO documents_fts(documents_fts, rowid, title, content, tags)
-            VALUES('delete', old.id, old.title, old.content, old.tags); END""")
-        conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN
-            INSERT INTO documents_fts(documents_fts, rowid, title, content, tags)
-            VALUES('delete', old.id, old.title, old.content, old.tags);
-            INSERT INTO documents_fts(rowid, title, content, tags)
-            VALUES (new.id, new.title, new.content, new.tags); END""")
-        n_doc = conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"]
-        n_fts = conn.execute("SELECT COUNT(*) c FROM documents_fts").fetchone()["c"]
-        if n_doc and not n_fts:
-            conn.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
-        FTS_ENABLED = True
-    except Exception:
-        FTS_ENABLED = False
 
 
 def make_hash(title, content):
@@ -222,31 +223,131 @@ def make_hash(title, content):
     return hashlib.sha1(s.encode("utf-8", "ignore")).hexdigest()
 
 
-def init_db():
+def _setup_fts(conn):
+    """Create FTS5 tables/triggers safely. On any error, disable FTS (fallback LIKE)."""
+    global FTS_ENABLED
+    try:
+        # If FTS table already exists and works, mark enabled.
+        try:
+            conn.execute("SELECT 1 FROM documents_fts LIMIT 1").fetchone()
+            FTS_ENABLED = True
+            return
+        except Exception:
+            pass
+        # Drop broken artifacts
+        for stmt in (
+            "DROP TRIGGER IF EXISTS documents_ai",
+            "DROP TRIGGER IF EXISTS documents_ad",
+            "DROP TRIGGER IF EXISTS documents_au",
+            "DROP TABLE IF EXISTS documents_fts",
+        ):
+            try:
+                conn.execute(stmt)
+            except Exception:
+                pass
+        conn.execute("""
+            CREATE VIRTUAL TABLE documents_fts USING fts5(
+                title, content, tags,
+                content='documents', content_rowid='id'
+            )
+        """)
+        conn.execute("""CREATE TRIGGER documents_ai AFTER INSERT ON documents BEGIN
+            INSERT INTO documents_fts(rowid, title, content, tags)
+            VALUES (new.id, new.title, new.content, new.tags); END""")
+        conn.execute("""CREATE TRIGGER documents_ad AFTER DELETE ON documents BEGIN
+            INSERT INTO documents_fts(documents_fts, rowid, title, content, tags)
+            VALUES('delete', old.id, old.title, old.content, old.tags); END""")
+        conn.execute("""CREATE TRIGGER documents_au AFTER UPDATE ON documents BEGIN
+            INSERT INTO documents_fts(documents_fts, rowid, title, content, tags)
+            VALUES('delete', old.id, old.title, old.content, old.tags);
+            INSERT INTO documents_fts(rowid, title, content, tags)
+            VALUES (new.id, new.title, new.content, new.tags); END""")
+        conn.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
+        conn.commit()
+        FTS_ENABLED = True
+    except Exception:
+        FTS_ENABLED = False
+
+
+def _run_init():
     conn = _db_conn()
-    conn.executescript(SCHEMA)
+    for sql in TABLES_SQL:
+        try:
+            conn.execute(sql)
+        except sqlite3.OperationalError as e:
+            if "already exists" not in str(e).lower():
+                raise
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
-    if "content_hash" not in cols:
-        conn.execute("ALTER TABLE documents ADD COLUMN content_hash TEXT DEFAULT ''")
-    if "content_len" not in cols:
-        conn.execute("ALTER TABLE documents ADD COLUMN content_len INTEGER DEFAULT 0")
-    # backfill
+    for col, defn in (
+        ("content_hash", "TEXT DEFAULT ''"),
+        ("content_len", "INTEGER DEFAULT 0"),
+    ):
+        if col not in cols:
+            try:
+                conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {defn}")
+            except sqlite3.OperationalError:
+                pass
     rows = conn.execute(
         "SELECT id, title, content FROM documents WHERE content_hash='' OR content_hash IS NULL OR content_len=0"
     ).fetchall()
     for r in rows:
-        conn.execute(
-            "UPDATE documents SET content_hash=?, content_len=? WHERE id=?",
-            (make_hash(r["title"], r["content"]), len(r["content"] or ""), r["id"]),
-        )
+        try:
+            conn.execute(
+                "UPDATE documents SET content_hash=?, content_len=? WHERE id=?",
+                (make_hash(r["title"], r["content"]), len(r["content"] or ""), r["id"]),
+            )
+        except Exception:
+            continue
     conn.commit()
     _setup_fts(conn)
     conn.commit()
 
 
+def init_db():
+    if DB_PATH != ":memory:":
+        parent = os.path.dirname(DB_PATH) or "."
+        try:
+            os.makedirs(parent, exist_ok=True)
+        except Exception:
+            pass
+    try:
+        _run_init()
+    except sqlite3.DatabaseError as e:
+        # Corrupt or unreadable DB → move aside and recreate
+        try:
+            if DB_PATH != ":memory:" and os.path.exists(DB_PATH):
+                os.rename(DB_PATH, DB_PATH + f".corrupt.{int(time.time())}")
+        except Exception:
+            pass
+        for suffix in ("-wal", "-shm"):
+            try:
+                if DB_PATH != ":memory:" and os.path.exists(DB_PATH + suffix):
+                    os.remove(DB_PATH + suffix)
+            except Exception:
+                pass
+        try:
+            _db_conn.clear()
+        except Exception:
+            pass
+        try:
+            _run_init()
+        except Exception:
+            # Last resort: in-memory DB
+            global DB_PATH
+            DB_PATH = ":memory:"
+            try:
+                _db_conn.clear()
+            except Exception:
+                pass
+            _run_init()
+
+
 def db_version():
-    row = _db_conn().execute("SELECT value FROM meta WHERE key='version'").fetchone()
-    return int(row["value"]) if row else 0
+    try:
+        row = _db_conn().execute("SELECT value FROM meta WHERE key='version'").fetchone()
+        return int(row["value"]) if row else 0
+    except Exception:
+        return 0
 
 
 def _mark_dirty():
@@ -272,14 +373,20 @@ def db_count():
 
 
 def get_setting(key, default=""):
-    row = _db_conn().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    return row["value"] if row else default
+    try:
+        row = _db_conn().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+    except Exception:
+        return default
 
 
 def set_setting(key, value):
-    conn = _db_conn()
-    conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, str(value)))
-    conn.commit()
+    try:
+        conn = _db_conn()
+        conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, str(value)))
+        conn.commit()
+    except Exception:
+        pass
 
 
 def db_save_document(doc, doc_id=None, skip_duplicates=True):
@@ -382,7 +489,7 @@ def cached_catalog(version, limit=400):
 
 
 # ═══════════════════════════════════════════════
-# RETRIEVAL (FTS5 + BM25)
+# RETRIEVAL
 # ═══════════════════════════════════════════════
 STOPWORDS = {
     "මොකද", "මොනවද", "කොහොමද", "කීයද", "කවුද", "කොහෙද", "කවදද", "ගැන",
@@ -695,6 +802,17 @@ def gemini_ping(api_key):
     return False, None, err
 
 
+def run_ai_stream(prompt):
+    body = {
+        "systemInstruction": {"parts": [{"text": "ඔබ පිරිවෙන් අධ්‍යාපන ක්ෂේත්‍රයේ විශේෂඥ සහායකයෙකි. සිංහලෙන් පැහැදිලිව පිළිතුරු දෙන්න."}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 4096},
+    }
+    for kind, payload in stream_gemini(body, GEMINI_API_KEY):
+        if kind == "text":
+            yield payload
+
+
 # ═══════════════════════════════════════════════
 # VOICE
 # ═══════════════════════════════════════════════
@@ -969,18 +1087,30 @@ def df_to_docs(df, source="google_sheet", default_category=""):
 
 def db_add_sheet_source(sheet_id, label, mode, default_category, auto_sync=True):
     conn = _db_conn()
-    conn.execute("""INSERT OR REPLACE INTO sheet_sources
-        (sheet_id, label, mode, default_category, auto_sync, created_at)
-        VALUES (?,?,?,?,?,?)""", (
-        sheet_id, label, mode, default_category, 1 if auto_sync else 0,
-        datetime.now().isoformat(),
-    ))
+    existing = conn.execute(
+        "SELECT id FROM sheet_sources WHERE sheet_id=? AND mode=?", (sheet_id, mode)
+    ).fetchone()
+    if existing:
+        conn.execute(
+            "UPDATE sheet_sources SET label=?, default_category=?, auto_sync=? WHERE id=?",
+            (label, default_category, 1 if auto_sync else 0, existing["id"]),
+        )
+    else:
+        conn.execute("""INSERT INTO sheet_sources
+            (sheet_id, label, mode, default_category, auto_sync, created_at)
+            VALUES (?,?,?,?,?,?)""", (
+            sheet_id, label, mode, default_category, 1 if auto_sync else 0,
+            datetime.now().isoformat(),
+        ))
     conn.commit()
     _mark_dirty()
 
 
 def db_list_sheet_sources():
-    return [dict(r) for r in _db_conn().execute("SELECT * FROM sheet_sources ORDER BY id DESC").fetchall()]
+    try:
+        return [dict(r) for r in _db_conn().execute("SELECT * FROM sheet_sources ORDER BY id DESC").fetchall()]
+    except Exception:
+        return []
 
 
 def db_delete_sheet_source(sid):
@@ -1054,6 +1184,8 @@ def github_download():
 def github_put_db(message="auto backup"):
     if not github_enabled():
         return False, "GitHub secrets නෑ"
+    if DB_PATH == ":memory:":
+        return False, "in-memory DB backup කරන්න බෑ"
     try:
         conn = _db_conn()
         try:
@@ -1093,12 +1225,18 @@ def github_put_db(message="auto backup"):
 
 
 def restore_db_bytes(data):
+    global DB_PATH
     try:
         conn = _db_conn()
         conn.close()
     except Exception:
         pass
-    _db_conn.clear()
+    try:
+        _db_conn.clear()
+    except Exception:
+        pass
+    if DB_PATH == ":memory:":
+        DB_PATH = _resolve_db_path()
     for suffix in ("", "-wal", "-shm"):
         p = DB_PATH + suffix
         if os.path.exists(p):
@@ -1108,7 +1246,6 @@ def restore_db_bytes(data):
                 pass
     with open(DB_PATH, "wb") as f:
         f.write(data)
-    _db_conn.clear()
     try:
         st.cache_data.clear()
     except Exception:
@@ -1297,44 +1434,6 @@ def safe_eval(expr):
 # ═══════════════════════════════════════════════
 # PAGES
 # ═══════════════════════════════════════════════
-def handle_prompt(prompt, use_web, deep):
-    prompt = (prompt or "").strip()
-    if not prompt:
-        return
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
-    with st.chat_message("assistant", avatar="🪷"):
-        if not GEMINI_API_KEY:
-            st.error("Gemini API key සකසා නැත. Streamlit Cloud → Settings → Secrets වෙත යන්න.")
-            st.session_state.messages.append({"role": "assistant", "content": "⚠️ Gemini API key සකසා නැත."})
-            return
-        k = 14 if deep else 8
-        docs = search_documents(prompt, k=k)
-        acc = GroundingAccumulator()
-        answer = st.write_stream(stream_answer(prompt, docs, GEMINI_API_KEY, use_web, acc))
-        if isinstance(answer, list):
-            answer = "".join(str(x) for x in answer)
-        if not answer:
-            answer = "⚠️ පිළිතුරක් ලැබුණේ නැත."
-        render_sources(docs, acc.sources, prefix=f"new{len(st.session_state.messages)}")
-        audio = None
-        if st.session_state.get("voice_out", True) and HAS_TTS:
-            with st.spinner("🔊 හඬ සාදමින්..."):
-                audio = tts_audio(answer)
-            if audio:
-                st.audio(audio, format="audio/mp3", autoplay=True)
-        st.session_state.messages.append({
-            "role": "assistant",
-            "content": answer,
-            "docs": [{k2: d.get(k2) for k2 in ("id", "title", "category", "doc_no", "source_url")} for d in docs],
-            "web_sources": acc.sources,
-            "audio": audio if audio and len(audio) < 3_000_000 else None,
-        })
-    if len(st.session_state.messages) > 40:
-        st.session_state.messages = st.session_state.messages[-40:]
-
-
 def page_chat():
     st.markdown("# 🤖 පිරිවෙන් AI සහායකයා")
     if not GEMINI_API_KEY:
@@ -1398,6 +1497,7 @@ def page_chat():
                 st.session_state[f"voice_done_{vc}"] = True
                 if text:
                     st.session_state["pending_prompt"] = text
+                    st.session_state["voice_counter"] = vc + 1
                     st.rerun()
                 elif err:
                     st.error(f"හඬ දෝෂය: {err}")
@@ -1410,7 +1510,38 @@ def page_chat():
         prompt = pending
     if prompt:
         st.session_state["voice_counter"] = vc + 1
-        handle_prompt(prompt, use_web, deep)
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        with st.chat_message("assistant", avatar="🪷"):
+            if not GEMINI_API_KEY:
+                st.error("Gemini API key සකසා නැත.")
+                st.session_state.messages.append({"role": "assistant", "content": "⚠️ Gemini API key සකසා නැත."})
+                return
+            k = 14 if deep else 8
+            docs = search_documents(prompt, k=k)
+            acc = GroundingAccumulator()
+            answer = st.write_stream(stream_answer(prompt, docs, GEMINI_API_KEY, use_web, acc))
+            if isinstance(answer, list):
+                answer = "".join(str(x) for x in answer)
+            if not answer:
+                answer = "⚠️ පිළිතුරක් ලැබුණේ නැත."
+            render_sources(docs, acc.sources, prefix=f"new{len(st.session_state.messages)}")
+            audio = None
+            if st.session_state.get("voice_out", True) and HAS_TTS:
+                with st.spinner("🔊 හඬ සාදමින්..."):
+                    audio = tts_audio(answer)
+                if audio:
+                    st.audio(audio, format="audio/mp3", autoplay=True)
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": answer,
+                "docs": [{k2: d.get(k2) for k2 in ("id", "title", "category", "doc_no", "source_url")} for d in docs],
+                "web_sources": acc.sources,
+                "audio": audio if audio and len(audio) < 3_000_000 else None,
+            })
+        if len(st.session_state.messages) > 40:
+            st.session_state.messages = st.session_state.messages[-40:]
 
 
 def page_library():
@@ -1448,17 +1579,6 @@ def page_library():
         if st.button("තව බලන්න", key="lib_more"):
             st.session_state["lib_limit"] = limit + 30
             st.rerun()
-
-
-def run_ai_stream(prompt):
-    body = {
-        "systemInstruction": {"parts": [{"text": "ඔබ පිරිවෙන් අධ්‍යාපන ක්ෂේත්‍රයේ විශේෂඥ සහායකයෙකි. සිංහලෙන් පැහැදිලිව පිළිතුරු දෙන්න."}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 4096},
-    }
-    for kind, payload in stream_gemini(body, GEMINI_API_KEY):
-        if kind == "text":
-            yield payload
 
 
 def page_tools():
@@ -1887,11 +2007,12 @@ def _admin_backup_tab():
 
 def _admin_diag_tab():
     st.markdown("### 🩺 පරීක්ෂණ")
-    size = os.path.getsize(DB_PATH) / (1024 * 1024) if os.path.exists(DB_PATH) else 0
-    c1, c2, c3 = st.columns(3)
+    size = os.path.getsize(DB_PATH) / (1024 * 1024) if DB_PATH != ":memory:" and os.path.exists(DB_PATH) else 0
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("ලේඛන", db_count())
     c2.metric("DB size", f"{size:.2f} MB")
     c3.metric("FTS", "✅" if FTS_ENABLED else "⚠️ LIKE")
+    c4.metric("DB path", DB_PATH if DB_PATH != ":memory:" else "in-memory")
     st.markdown(f"- Gemini key: {'✅' if GEMINI_API_KEY else '❌'}")
     st.markdown(f"- GitHub backup: {'✅' if github_enabled() else '❌'}")
     st.markdown(f"- Service Account: {'✅' if _service_account_info() else '❌'}")
@@ -1991,17 +2112,20 @@ def main():
     boot()
     st.markdown(CSS, unsafe_allow_html=True)
 
+    pages = ["🤖 සහායකයා", "📚 පුස්තකාලය", "🧰 මෙවලම්", "🔐 ඇඩ්මින්"]
     if "_goto_page" in st.session_state:
-        st.session_state["nav_page"] = st.session_state.pop("_goto_page")
+        goto = st.session_state.pop("_goto_page")
+        if goto in pages:
+            st.session_state["nav_page"] = goto
+    if "nav_page" not in st.session_state or st.session_state["nav_page"] not in pages:
+        st.session_state["nav_page"] = pages[0]
 
     with st.sidebar:
         st.markdown("# 🪷 පිරිවෙන් AI")
         st.markdown("### දැනුම් පද්ධතිය")
         st.divider()
         page = st.radio(
-            "මෙනුව",
-            ["🤖 සහායකයා", "📚 පුස්තකාලය", "🧰 මෙවලම්", "🔐 ඇඩ්මින්"],
-            key="nav_page", label_visibility="collapsed",
+            "මෙනුව", pages, key="nav_page", label_visibility="collapsed",
         )
         st.checkbox("🔊 හඬින් පිළිතුරු දෙන්න", value=True, key="voice_out")
         st.divider()
