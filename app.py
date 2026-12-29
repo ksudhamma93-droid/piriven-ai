@@ -5,13 +5,13 @@ Streamlit + SQLite + Gemini (with Google Search Grounding)
 ✅ Hybrid RAG — අභ්‍යන්තර දත්ත + Google Search Grounding
 ✅ Citations — අභ්‍යන්තර මූලාශ්‍ර + වෙබ් URLs
 ✅ Admin login (secrets-based, no Firebase)
-✅ CSV / PDF / Web scraping
+✅ CSV / Google Sheets (multi-tab) / PDF / Web scraping
 ✅ Library (search + category filter)
 ✅ Backup / Restore
 ✅ UTF-8 SSE fix — සිංහල අකුරු නිවැරදිව decode වේ
 """
 import streamlit as st
-import sqlite3, json, re, os
+import sqlite3, json, re, os, io
 from datetime import datetime
 import pandas as pd
 import requests
@@ -65,8 +65,22 @@ def _get_secret(name, default=""):
         return os.environ.get(name.upper(), default)
 
 ADMIN_USERNAME  = _get_secret("admin_username", "admin")
-ADMIN_PASSWORD  = _get_secret("admin_password", "pirivena123")   # dev default
+ADMIN_PASSWORD  = _get_secret("admin_password", "pirivena123")
 GEMINI_API_KEY  = _get_secret("gemini_api_key", "")
+
+
+def _get_service_account():
+    """Service account credentials — Streamlit Secrets හි 'google_service_account' එකෙන්."""
+    try:
+        sa = st.secrets["google_service_account"]
+    except (KeyError, FileNotFoundError):
+        return None
+    try:
+        if isinstance(sa, str):
+            return json.loads(sa)
+        return json.loads(json.dumps(dict(sa)))
+    except Exception:
+        return None
 
 
 # ═══════════════════════════════════════════════
@@ -275,13 +289,7 @@ class GroundingAccumulator:
 
 
 def _iter_sse(resp):
-    """
-    ✅ UTF-8 FIX:
-    Gemini SSE response එකේ Content-Type: text/event-stream — charset නෑ.
-    requests.iter_lines(decode_unicode=True) කියන්නේ ISO-8859-1 default ගන්නවා.
-    ඒ නිසා සිංහල UTF-8 bytes "à¶..." වගේ mojibake වෙනවා.
-    විසඳුම: bytes ලෙස ගෙන අතින්ම UTF-8 ලෙස decode කරන්න.
-    """
+    """✅ UTF-8 FIX — Gemini SSE response එකේ charset නෑ. bytes ලෙස ගෙන UTF-8 ලෙස decode කරන්න."""
     for raw_line in resp.iter_lines(decode_unicode=False):
         if not raw_line:
             continue
@@ -327,7 +335,6 @@ def stream_answer(query, docs, api_key, use_web, acc):
         )
         try:
             with requests.post(url, json=body, stream=True, timeout=300) as resp:
-                # ✅ UTF-8 fix: response encoding එක force කරන්න
                 resp.encoding = "utf-8"
                 if resp.status_code != 200:
                     last_err = f"{model}: HTTP {resp.status_code}"
@@ -346,6 +353,218 @@ def stream_answer(query, docs, api_key, use_web, acc):
         except Exception as e:
             last_err = f"{model}: {e}"
     yield f"❌ Gemini වෙත සම්බන්ධ විය නොහැක — {last_err}"
+
+
+# ═══════════════════════════════════════════════
+# GOOGLE SHEETS
+# ═══════════════════════════════════════════════
+def extract_google_sheet_id(url):
+    m = re.search(r"/spreadsheets/d/([a-zA-Z0-9-_]+)", url)
+    return m.group(1) if m else None
+
+
+def fetch_google_sheet_public(sheet_id):
+    """Public Google Sheet — anyone with link. XLSX export හරහා හැම tab එකක්ම."""
+    try:
+        xlsx_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx"
+        r = requests.get(xlsx_url, timeout=120)
+        if r.status_code != 200:
+            return None, f"HTTP {r.status_code} — Sheet එක public ද? (Anyone with link)"
+        try:
+            all_sheets = pd.read_excel(
+                io.BytesIO(r.content), sheet_name=None, engine="openpyxl"
+            )
+        except Exception as e:
+            return None, f"XLSX parse error: {e}"
+        if not all_sheets:
+            return None, "Sheet එකේ tabs නෑ"
+        filtered = {name: df for name, df in all_sheets.items() if not df.empty}
+        if not filtered:
+            return None, "සියලු tabs හිස්"
+        return filtered, None
+    except Exception as e:
+        return None, str(e)
+
+
+def fetch_google_sheet_private(sheet_id):
+    """Private Google Sheet — Service Account හරහා හැම tab එකක්ම."""
+    try:
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+    except ImportError:
+        return None, "google-api-python-client install කරන්න (requirements.txt)"
+
+    sa_info = _get_service_account()
+    if not sa_info:
+        return None, (
+            "Streamlit Secrets එකේ `google_service_account` නෑ. "
+            "Service account JSON එක [google_service_account] section එකක් ලෙස දාන්න."
+        )
+
+    try:
+        creds = service_account.Credentials.from_service_account_info(
+            sa_info,
+            scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
+        )
+        service = build("sheets", "v4", credentials=creds)
+        meta = service.spreadsheets().get(spreadsheetId=sheet_id).execute()
+        sheets = meta.get("sheets", [])
+        if not sheets:
+            return None, "Tabs නෑ"
+
+        result = {}
+        for sheet in sheets:
+            title = sheet["properties"]["title"]
+            try:
+                vals = service.spreadsheets().values().get(
+                    spreadsheetId=sheet_id, range=title
+                ).execute().get("values", [])
+                if not vals or len(vals) < 2:
+                    continue
+                headers = vals[0]
+                rows = vals[1:]
+                normalized = []
+                for row in rows:
+                    row = list(row) + [""] * (len(headers) - len(row))
+                    normalized.append(row[: len(headers)])
+                df = pd.DataFrame(normalized, columns=headers)
+                if not df.empty:
+                    result[title] = df
+            except Exception:
+                continue
+        if not result:
+            return None, "දත්ත නෑ"
+        return result, None
+    except Exception as e:
+        return None, str(e)
+
+
+# ═══════════════════════════════════════════════
+# DATAFRAME → DOCUMENTS
+# ═══════════════════════════════════════════════
+COL_ALIASES = {
+    "title":    ["title", "මාතෘකාව", "name", "නම", "subject", "විෂය", "heading"],
+    "content":  ["content", "අන්තර්ගතය", "description", "විස්තර", "details", "text", "body", "විස්තරය"],
+    "category": ["category", "ප්‍රවර්ගය", "type", "වර්ගය"],
+    "doc_no":   ["docno", "අංකය", "number", "ref", "reference", "refno", "යොමුව"],
+    "date":     ["date", "දිනය", "published", "publisheddate"],
+    "tags":     ["tags", "ටැග්", "keywords", "tag"],
+    "pdf_url":  ["pdfurl", "pdf", "link", "සබැඳිය", "file"],
+    "source_url": ["sourceurl", "source_url", "url", "සබැඳිය"],
+}
+
+
+def _find_col(df, aliases):
+    for a in aliases:
+        a_norm = a.lower().replace("_", "").replace(" ", "")
+        for c in df.columns:
+            if str(c).lower().replace("_", "").replace(" ", "") == a_norm:
+                return c
+    return None
+
+
+def _match_category(raw):
+    raw_norm = str(raw or "").strip().lower()
+    if not raw_norm:
+        return "other"
+    for cid, clabel in CATEGORIES.items():
+        if raw_norm == cid or cid in raw_norm:
+            return cid
+        # Sinhala label matching
+        if any(ch in raw_norm for ch in clabel if "\u0D80" <= ch <= "\u0DFF"):
+            # extract sinhala chars from label
+            label_si = "".join(ch for ch in clabel if "\u0D80" <= ch <= "\u0DFF")
+            if label_si and label_si in raw_norm:
+                return cid
+    return "other"
+
+
+def df_to_documents(df, source="csv"):
+    """Convert a DataFrame → list of document dicts using column aliases."""
+    c_title   = _find_col(df, COL_ALIASES["title"])
+    c_content = _find_col(df, COL_ALIASES["content"])
+    c_cat     = _find_col(df, COL_ALIASES["category"])
+    c_no      = _find_col(df, COL_ALIASES["doc_no"])
+    c_date    = _find_col(df, COL_ALIASES["date"])
+    c_tags    = _find_col(df, COL_ALIASES["tags"])
+    c_pdf     = _find_col(df, COL_ALIASES["pdf_url"])
+    c_src     = _find_col(df, COL_ALIASES["source_url"])
+
+    # Fallback: first column as title
+    if not c_title:
+        if len(df.columns) > 0:
+            c_title = df.columns[0]
+        else:
+            return None, "`title` තීරුව අවශ්‍යයි"
+
+    docs = []
+    for _, row in df.iterrows():
+        try:
+            title_raw = row.get(c_title)
+            if pd.isna(title_raw):
+                continue
+            title = str(title_raw).strip()
+            if not title or title.lower() == "nan":
+                continue
+
+            content = ""
+            if c_content and pd.notna(row.get(c_content)):
+                content = str(row[c_content]).strip()
+            if not content or content.lower() == "nan":
+                # Fallback: join all non-null values
+                parts = []
+                for c in df.columns:
+                    v = row.get(c)
+                    if pd.notna(v) and str(v).strip():
+                        parts.append(f"{c}: {v}")
+                content = " | ".join(parts)
+            if not content.strip():
+                content = title
+
+            date_val = ""
+            if c_date and pd.notna(row.get(c_date)):
+                date_val = str(row[c_date]).strip()[:10]
+
+            tags_val = ""
+            if c_tags and pd.notna(row.get(c_tags)):
+                raw_tags = str(row[c_tags]).strip()
+                # Normalize separators
+                tags_val = re.sub(r"[,;|]+", ", ", raw_tags)
+
+            docs.append({
+                "title": title,
+                "content": content,
+                "category": _match_category(row.get(c_cat) if c_cat else ""),
+                "doc_no": str(row[c_no]).strip() if c_no and pd.notna(row.get(c_no)) else "",
+                "date": date_val,
+                "tags": tags_val,
+                "pdf_url": str(row[c_pdf]).strip() if c_pdf and pd.notna(row.get(c_pdf)) else "",
+                "source_url": str(row[c_src]).strip() if c_src and pd.notna(row.get(c_src)) else "",
+                "source": source,
+            })
+        except Exception:
+            continue
+
+    if not docs:
+        return None, "දත්ත නෑ (හැම පේළියම හිස්)"
+    return docs, None
+
+
+def save_df_to_documents(df, default_category=None, source="csv"):
+    """Save all rows in df to DB. Returns (count, error)."""
+    docs, err = df_to_documents(df, source=source)
+    if err:
+        return 0, err
+    count = 0
+    for doc in docs:
+        if default_category and (not doc.get("category") or doc["category"] == "other"):
+            doc["category"] = default_category
+        try:
+            db_save_document(doc)
+            count += 1
+        except Exception as e:
+            return count, str(e)
+    return count, None
 
 
 # ═══════════════════════════════════════════════
@@ -431,7 +650,6 @@ def page_chat():
                 stream_answer(prompt, relevant_docs, GEMINI_API_KEY, use_web, acc)
             )
 
-            # Citations (current message)
             if relevant_docs:
                 with st.expander(f"📚 අභ්‍යන්තර මූලාශ්‍ර ({len(relevant_docs)})"):
                     for i, d in enumerate(relevant_docs, 1):
@@ -499,6 +717,8 @@ def page_library():
                     st.markdown(f"**දිනය:** {doc['date']}")
                 if doc.get("tags"):
                     st.markdown(f"**ටැග්:** {doc['tags']}")
+                if doc.get("source"):
+                    st.markdown(f"**මූලාශ්‍රය:** `{doc['source']}`")
             with col2:
                 if doc.get("pdf_url"):
                     st.markdown(f"[📕 PDF]({doc['pdf_url']})")
@@ -565,11 +785,12 @@ def page_admin():
         st.session_state.logged_in = False
         st.rerun()
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
-        ["📝 ලේඛන", "📥 CSV", "📕 PDF", "🌐 වෙබ්", "📦 Backup"]
-    )
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+        "📝 ලේඛන", "📥 CSV", "🔗 Google Sheet",
+        "📕 PDF", "🌐 වෙබ්", "📦 Backup",
+    ])
 
-    # ── Manual / edit ────────────────────────
+    # ── Manual ────────────────────────────────
     with tab1:
         st.markdown("### ✏️ නව ලේඛනයක්")
         with st.form("doc_form", clear_on_submit=True):
@@ -614,7 +835,7 @@ def page_admin():
                         st.markdown(f"**ප්‍රවර්ගය:** {CATEGORIES.get(d['category'], d['category'])}")
                         if d.get("doc_no"):
                             st.markdown(f"**අංකය:** {d['doc_no']}")
-                        st.markdown(f"**මූලාශ්‍රය:** {d.get('source', '')}")
+                        st.markdown(f"**මූලාශ්‍රය:** `{d.get('source', '')}`")
                     with col2:
                         if st.button("🗑 මකන්න", key=f"del_{d['id']}"):
                             db_delete_document(d["id"])
@@ -622,9 +843,9 @@ def page_admin():
         else:
             st.info("ලේඛන නොමැත")
 
-    # ── CSV import ───────────────────────────
+    # ── CSV ───────────────────────────────────
     with tab2:
-        st.markdown("### 📥 CSV / Google Sheet import")
+        st.markdown("### 📥 CSV import")
         st.caption(
             "තීරු නම්: `title`, `content`, `category`, `docNo`, `date`, `tags`, "
             "`pdfUrl`, `sourceUrl` (සිංහල නම් — මාතෘකාව, අන්තර්ගතය — ද වැඩ කරයි)"
@@ -632,7 +853,6 @@ def page_admin():
         uploaded = st.file_uploader("CSV", type=["csv"], key="csv_up")
         if uploaded:
             try:
-                # ✅ UTF-8 සිංහල CSV සඳහා
                 df = None
                 for enc in ["utf-8-sig", "utf-8", "latin-1", "cp1252"]:
                     try:
@@ -647,58 +867,192 @@ def page_admin():
                 st.success(f"✅ {len(df)} පේළි, {len(df.columns)} තීරු")
                 st.dataframe(df.head(10), use_container_width=True)
 
-                def find_col(aliases):
-                    for a in aliases:
-                        for c in df.columns:
-                            if str(c).lower().replace("_", "").replace(" ", "") == a.lower().replace("_", "").replace(" ", ""):
-                                return c
-                    return None
-
-                c_title   = find_col(["title", "මාතෘකාව", "name", "නම"])
-                c_content = find_col(["content", "අන්තර්ගතය", "description", "විස්තර"])
-                c_cat     = find_col(["category", "ප්‍රවර්ගය", "type"])
-                c_no      = find_col(["docno", "අංකය", "number", "ref"])
-                c_date    = find_col(["date", "දිනය"])
-                c_tags    = find_col(["tags", "ටැග්"])
-                c_pdf     = find_col(["pdfurl", "pdf", "link"])
-                c_src     = find_col(["sourceurl", "source_url", "url"])
-
-                if not c_title:
-                    st.error("`title` තීරුව අවශ්‍යයි")
-                elif st.button("💾 ඇතුළත් කරන්න", type="primary"):
-                    imported = 0
-                    for _, row in df.iterrows():
-                        try:
-                            title = str(row[c_title]).strip()
-                            if not title or title == "nan":
-                                continue
-                            content = str(row[c_content]).strip() if c_content else ""
-                            if not content or content == "nan":
-                                content = " | ".join(
-                                    f"{c}: {row[c]}" for c in df.columns
-                                    if pd.notna(row[c]) and str(row[c]).strip()
-                                )
-                            db_save_document({
-                                "title": title,
-                                "content": content,
-                                "category": str(row[c_cat]).strip() if c_cat else "other",
-                                "doc_no": str(row[c_no]).strip() if c_no else "",
-                                "date": str(row[c_date]).strip() if c_date else "",
-                                "tags": str(row[c_tags]).strip() if c_tags else "",
-                                "pdf_url": str(row[c_pdf]).strip() if c_pdf else "",
-                                "source_url": str(row[c_src]).strip() if c_src else "",
-                                "source": "csv",
-                            })
-                            imported += 1
-                        except Exception as e:
-                            st.warning(f"පේළියක් skip විය: {e}")
-                    st.success(f"✅ ලේඛන {imported}ක් ඇතුළත් විය")
-                    st.balloons()
+                preview_docs, err = df_to_documents(df, source="csv")
+                if err:
+                    st.error(f"❌ {err}")
+                else:
+                    st.info(f"📋 ලේඛන **{len(preview_docs)}**ක් හඳුනාගත්තා")
+                    default_cat = st.selectbox(
+                        "හැම ලේඛනයකටම default category (category තීරුව නැති ඒවාට)",
+                        ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
+                        format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x],
+                        key="csv_def_cat",
+                    )
+                    if st.button("💾 ඇතුළත් කරන්න", type="primary"):
+                        default_cat_val = None if default_cat == "(රැඳෙන්න)" else default_cat
+                        count, err = save_df_to_documents(df, default_category=default_cat_val, source="csv")
+                        if err:
+                            st.error(f"❌ {err}")
+                        else:
+                            st.success(f"✅ ලේඛන **{count}**ක් ඇතුළත් විය")
+                            st.balloons()
             except Exception as e:
                 st.error(f"CSV කියවීමේ දෝෂය: {e}")
 
-    # ── PDF import ───────────────────────────
+    # ── Google Sheets ────────────────────────
     with tab3:
+        st.markdown("### 🔗 Google Sheet import")
+        st.caption(
+            "**Multi-tab support** — Sheet එකේ තියෙන හැම tab එකක්ම ලබාගන්න පුළුවන්. "
+            "තීරු නම් CSV එකේ වගේම (`title`, `content`, `category`, ...)"
+        )
+
+        gs_mode = st.radio(
+            "**Sheet type:**",
+            ["🌐 Public (Anyone with link)", "🔐 Private (Service Account)"],
+            horizontal=True,
+            key="gs_mode",
+        )
+
+        if gs_mode.startswith("🌐"):
+            st.caption(
+                "Sheet එක **Anyone with the link** ලෙස share කරන්න: "
+                "Share → General access → Anyone with the link → Viewer"
+            )
+            url = st.text_input(
+                "Google Sheets URL (හෝ Sheet ID)",
+                placeholder="https://docs.google.com/spreadsheets/d/1ABC.../edit",
+                key="gs_url",
+            )
+            if url and st.button("📥 ලබාගන්න", key="gs_fetch_pub"):
+                sid = extract_google_sheet_id(url)
+                if not sid:
+                    st.error("❌ Sheet ID හමු නොවීය. URL එක නිවැරදිද?")
+                else:
+                    with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින්..."):
+                        all_sheets, err = fetch_google_sheet_public(sid)
+                    if err:
+                        st.error(f"❌ {err}")
+                    else:
+                        st.session_state["gs_sheets"] = all_sheets
+                        st.success(
+                            f"✅ **{len(all_sheets)}** tabs හමුවිය: "
+                            + ", ".join(f"`{n}`" for n in all_sheets.keys())
+                        )
+                        st.balloons()
+        else:
+            st.caption(
+                "**Service Account setup:** "
+                "Streamlit Cloud → Settings → Secrets → `[google_service_account]` section "
+                "එකට service account JSON එකේ සියලු fields දාන්න. "
+                "Sheet එක Service account එකේ ඊමේල් එකට **Viewer** ලෙස share කරන්න."
+            )
+            sa_ok = _get_service_account() is not None
+            if not sa_ok:
+                st.warning(
+                    "⚠️ `google_service_account` secret එක සකසා නැත. "
+                    "Secrets editor එකෙන් add කරන්න."
+                )
+            sheet_id = st.text_input(
+                "Sheet ID",
+                placeholder="1ABC...xyz (URL එකේ /d/ සහ /edit අතර කොටස)",
+                key="gs_sid",
+            )
+            if sheet_id and st.button("📥 ලබාගන්න", key="gs_fetch_priv"):
+                with st.spinner("⏳ හැම tab එකක්ම ලබාගනිමින්..."):
+                    all_sheets, err = fetch_google_sheet_private(sheet_id)
+                if err:
+                    st.error(f"❌ {err}")
+                else:
+                    st.session_state["gs_sheets"] = all_sheets
+                    st.success(
+                        f"✅ **{len(all_sheets)}** tabs: "
+                        + ", ".join(f"`{n}`" for n in all_sheets.keys())
+                    )
+                    st.balloons()
+
+        # ── Display fetched sheets ──
+        if "gs_sheets" in st.session_state:
+            all_sheets = st.session_state["gs_sheets"]
+            st.divider()
+            st.markdown(f"### 📋 **{len(all_sheets)}** tabs ලැබී ඇත")
+
+            # Save-all block
+            col1, col2 = st.columns([2, 1])
+            with col1:
+                default_cat = st.selectbox(
+                    "හැම tab එකකටම default category",
+                    ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
+                    format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x],
+                    key="gs_all_cat",
+                )
+            with col2:
+                st.markdown("<br>", unsafe_allow_html=True)
+                if st.button(
+                    f"💾 හැම tab එකක්ම ගබඩා කරන්න ({len(all_sheets)})",
+                    type="primary",
+                    key="gs_save_all",
+                ):
+                    default_cat_val = None if default_cat == "(රැඳෙන්න)" else default_cat
+                    total = 0
+                    progress = st.progress(0)
+                    errors = []
+                    for i, (sheet_name, df) in enumerate(all_sheets.items()):
+                        if df.empty:
+                            progress.progress((i + 1) / max(len(all_sheets), 1))
+                            continue
+                        count, err = save_df_to_documents(
+                            df, default_category=default_cat_val, source="google_sheet"
+                        )
+                        if err:
+                            errors.append(f"{sheet_name}: {err}")
+                        else:
+                            total += count
+                        progress.progress((i + 1) / max(len(all_sheets), 1))
+                    progress.empty()
+                    if errors:
+                        st.warning("⚠️ සමහර tabs skip විය:\n" + "\n".join(errors))
+                    st.success(f"✅ **{total}** ලේඛන ගබඩා විය!")
+                    st.balloons()
+
+            st.divider()
+            st.markdown("**හෝ tab එකින් එක තෝරන්න:**")
+
+            for sheet_name, df in all_sheets.items():
+                if df.empty:
+                    continue
+                with st.expander(
+                    f"📄 **{sheet_name}** — {len(df):,} පේළි, {len(df.columns)} තීරු"
+                ):
+                    st.dataframe(df.head(10), use_container_width=True)
+
+                    preview_docs, err = df_to_documents(df, source="google_sheet")
+                    if err:
+                        st.error(f"❌ {err}")
+                        continue
+                    st.caption(f"📋 ලේඛන **{len(preview_docs)}**ක් හඳුනාගත්තා")
+
+                    col1, col2 = st.columns([2, 1])
+                    with col1:
+                        tab_cat = st.selectbox(
+                            "Category (category තීරුව නැති ඒවාට)",
+                            ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
+                            format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x],
+                            key=f"gs_tab_cat_{sheet_name}",
+                        )
+                    with col2:
+                        st.markdown("<br>", unsafe_allow_html=True)
+                        if st.button(
+                            f"💾 {sheet_name} ගබඩා කරන්න",
+                            type="primary",
+                            key=f"gs_save_{sheet_name}",
+                        ):
+                            tab_cat_val = None if tab_cat == "(රැඳෙන්න)" else tab_cat
+                            count, err = save_df_to_documents(
+                                df, default_category=tab_cat_val, source="google_sheet"
+                            )
+                            if err:
+                                st.error(f"❌ {err}")
+                            else:
+                                st.success(f"✅ **{count}** ලේඛන ගබඩා විය!")
+                                st.balloons()
+
+            if st.button("🗑 ලැබුණු sheets ඉවත් කරන්න", key="gs_clear"):
+                st.session_state.pop("gs_sheets", None)
+                st.rerun()
+
+    # ── PDF ──────────────────────────────────
+    with tab4:
         st.markdown("### 📕 PDF ගොනුවකින් පෙළ උපුටා ගන්න")
         pdf_file = st.file_uploader("PDF", type=["pdf"], key="pdf_up")
         if pdf_file:
@@ -720,8 +1074,8 @@ def page_admin():
                     st.success("✅ සුරකින ලදී")
                     st.rerun()
 
-    # ── Web scrape ───────────────────────────
-    with tab4:
+    # ── Web ──────────────────────────────────
+    with tab5:
         st.markdown("### 🌐 වෙබ් අඩවියකින් තොරතුරු ලබාගන්න")
         st.caption("උදා: `https://pirivena.moe.gov.lk/...` · `https://www.doenets.lk/...`")
         url = st.text_input("URL", placeholder="https://...")
@@ -745,7 +1099,7 @@ def page_admin():
                         st.rerun()
 
     # ── Backup / Restore ─────────────────────
-    with tab5:
+    with tab6:
         st.markdown("### 📦 Backup / Restore")
         st.caption(
             "⚠️ Streamlit Cloud හි ෆයිල් සිස්ටම් **ephemeral** — app එක "
@@ -765,7 +1119,9 @@ def page_admin():
                 st.info("DB ෆයිල් එකක් නෑ")
 
         st.divider()
-        restore_file = st.file_uploader("Restore — DB ෆයිල් එකක් upload කරන්න", type=["db"])
+        restore_file = st.file_uploader(
+            "Restore — DB ෆයිල් එකක් upload කරන්න", type=["db"]
+        )
         if restore_file:
             st.warning("⚠️ මේක කළොත් දැනට තියෙන සියලු දත්ත replace වෙනවා")
             if st.checkbox("මම තහවුරු කරමි"):
