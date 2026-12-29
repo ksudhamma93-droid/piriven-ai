@@ -1,7 +1,11 @@
 """
-📚 පිරිවෙන් කාර්යාල සහයක - COMPLETE FIXED EDITION
+📚 පිරිවෙන් කාර්යාල සහයක - COMPLETE FIXED EDITION v2.2
 ════════════════════════════════════════════════════════════════════
-✅ Dynamic Gemini model discovery (models.list API) — fixes HTTP 404
+✅ Bug #1: stream fallback (partial output දෙගුණ වීම නවත්වයි)
+✅ Bug #2: .xls files (xlrd engine එකතු කළා)
+✅ Bug #3: multipass error strings (extracts වලට එකතු වීම නවත්වයි)
+✅ Bug #4: voice rerun duplicate (voice_counter එකතු කළා)
+✅ Dynamic Gemini model discovery (models.list API)
 ✅ Unlimited data storage (CSV/Excel/Google Sheets multi-tab/PDF)
 ✅ PDF 3-layer extraction (PyMuPDF → pdfplumber → Tesseract OCR)
 ✅ Full mode + Smart search mode
@@ -79,7 +83,7 @@ def ensure_font():
     return False
 
 # ═══════════════════════════════════════════════
-# GEMINI MODEL AUTO-DISCOVERY (FIXES 404)
+# GEMINI MODEL AUTO-DISCOVERY
 # ═══════════════════════════════════════════════
 @st.cache_data(ttl=600, show_spinner=False)
 def get_available_models(key):
@@ -100,7 +104,6 @@ def get_available_models(key):
                 continue
             short = name.replace('models/', '')
             low = short.lower()
-            # skip embedding / image / audio / legacy non-chat models
             if any(x in low for x in ['embedding', 'aqa', 'imagen', 'veo', 'learnlm']):
                 continue
             available.append(short)
@@ -115,7 +118,6 @@ def get_available_models(key):
             return (3, 0, m)
 
         available.sort(key=sort_key)
-        # deduplicate preserving order
         seen = set()
         result = []
         for m in available:
@@ -130,7 +132,6 @@ def get_model_list(key):
     models = get_available_models(key)
     if models:
         return models
-    # fallback if list API fails
     return ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']
 
 # ═══════════════════════════════════════════════
@@ -380,7 +381,7 @@ def create_backup():
                 'backup_date': datetime.now().isoformat(),
                 'tables': {t: len(fetch_all(t)) for t in
                           ['students','exams','projects','letters','media','datasets']},
-                'version': '2.1'
+                'version': '2.2'
             }
             z.writestr('metadata.json', json.dumps(meta, ensure_ascii=False, indent=2))
         return buf.getvalue(), None
@@ -408,7 +409,7 @@ def restore_backup(zip_bytes):
         return False, str(e)
 
 # ═══════════════════════════════════════════════
-# FULL CONTEXT — NO LIMITS
+# FULL CONTEXT
 # ═══════════════════════════════════════════════
 def _get_ids_key():
     c = db()
@@ -534,7 +535,7 @@ def build_ai_context_smart(question):
     return ctx
 
 # ═══════════════════════════════════════════════
-# GEMINI CALLS (DYNAMIC MODELS)
+# GEMINI CALLS — ✅ BUG #1 FIXED
 # ═══════════════════════════════════════════════
 def _gemini_simple_call(prompt, key, timeout=300):
     last_err = None
@@ -553,9 +554,11 @@ def _gemini_simple_call(prompt, key, timeout=300):
     return f"❌ හැම model එකක්ම fail විය — {last_err}\n(Models tried: {', '.join(models[:5])}...)"
 
 def _gemini_stream_call(prompt, key, timeout=300):
+    """✅ FIX #1: Partial output එකක් ලැබුණාට පස්සේ ඊළඟ model එකට යන්නේ නෑ."""
     last_err = None
     models = get_model_list(key)
     for model in models:
+        got_any = False
         try:
             url = (f'https://generativelanguage.googleapis.com/v1beta/'
                    f'models/{model}:streamGenerateContent?alt=sse&key={key}')
@@ -564,7 +567,6 @@ def _gemini_stream_call(prompt, key, timeout=300):
             if r.status_code != 200:
                 last_err = f"{model}: HTTP {r.status_code}"
                 continue
-            got_any = False
             for line in r.iter_lines():
                 if not line: continue
                 try: line = line.decode('utf-8', errors='ignore')
@@ -578,10 +580,11 @@ def _gemini_stream_call(prompt, key, timeout=300):
                             got_any = True
                             yield text
                 except Exception: continue
-            if got_any: return
         except Exception as e:
             last_err = f"{model}: {e}"
-            continue
+        # ✅ දැනටමත් output පෙන්නලා නම් ඊළඟ model එකට යන්නේ නෑ
+        if got_any:
+            return
     yield f"❌ හැම model එකක්ම fail විය — {last_err}\n(Models tried: {', '.join(models[:5])}...)"
 
 def _make_full_prompt(question, context_str):
@@ -607,6 +610,7 @@ def _make_full_prompt(question, context_str):
 **ප්‍රශ්නය:** {question}"""
 
 def _gemini_multipass(question, context_str, key):
+    """✅ FIX #3: Error strings extracts වලට එකතු කරන්නේ නෑ."""
     yield f"⚠️ දත්ත **{len(context_str):,}** chars — limit {MAX_PROMPT_CHARS:,}. කොටස් වලට බෙදලා විශ්ලේෂණය කරනවා...\n\n"
     try:
         ctx = json.loads(context_str)
@@ -668,9 +672,13 @@ If nothing relevant, respond: "No relevant data in this chunk."
 Output in Sinhala if the question is in Sinhala."""
         try:
             extract = _gemini_simple_call(extract_prompt, key)
-            extracts.append(f"[Chunk {i+1}/{len(chunks)}]\n{extract}")
+            # ✅ FIX #3: error string නම් extract එකට එකතු කරන්නේ නෑ
+            if extract.startswith("❌"):
+                extracts.append(f"[Chunk {i+1}/{len(chunks)}] ⚠️ skipped (API error)")
+            else:
+                extracts.append(f"[Chunk {i+1}/{len(chunks)}]\n{extract}")
         except Exception as e:
-            extracts.append(f"[Chunk {i+1}/{len(chunks)}] Error: {e}")
+            extracts.append(f"[Chunk {i+1}/{len(chunks)}] ⚠️ skipped ({str(e)[:80]})")
 
     combined = "\n\n".join(extracts)
     if len(combined) > MAX_PROMPT_CHARS - 100000:
@@ -893,7 +901,7 @@ def pdf_download_button(label, filename, title, sections, key):
         st.warning(f"⚠️ PDF හැදෙන්නේ නෑ: {err}")
 
 # ═══════════════════════════════════════════════
-# GOOGLE SHEETS — MULTI-TAB SUPPORT
+# GOOGLE SHEETS
 # ═══════════════════════════════════════════════
 def extract_google_sheet_id(url):
     m = re.search(r'/spreadsheets/d/([a-zA-Z0-9-_]+)', url)
@@ -963,7 +971,7 @@ def fetch_google_sheet_all_tabs_private(sheet_id):
         return None, str(e)
 
 # ═══════════════════════════════════════════════
-# IMPORT UI
+# IMPORT UI — ✅ BUG #2 FIXED
 # ═══════════════════════════════════════════════
 CATEGORY_LABELS = {
     'students': '🎓 ශිෂ්‍යයන්', 'exams': '📊 විභාග',
@@ -1006,7 +1014,9 @@ def render_import_for(category):
                         st.success(f"✅ Dataset #{new_id} — **{len(df):,}** පේළි!")
                         st.balloons()
                 else:
-                    all_sheets = pd.read_excel(file, sheet_name=None, engine='openpyxl')
+                    # ✅ FIX #2: .xls files සඳහා xlrd engine
+                    engine = 'xlrd' if file.name.lower().endswith('.xls') else 'openpyxl'
+                    all_sheets = pd.read_excel(file, sheet_name=None, engine=engine)
                     st.success(f"✅ **{len(all_sheets)}** tabs හමුවිය")
                     for sheet_name, df in all_sheets.items():
                         if df.empty: continue
@@ -1014,7 +1024,7 @@ def render_import_for(category):
                             st.dataframe(df.head(10), use_container_width=True)
                             c1, c2 = st.columns(2)
                             tab_name = c1.text_input("Dataset නම",
-                                value=f"{file.name.replace('.xlsx','')}_{sheet_name}",
+                                value=f"{file.name.rsplit('.',1)[0]}_{sheet_name}",
                                 key=f"tab_name_{category}_{sheet_name}")
                             tab_cat = c2.selectbox("Category", list(CATEGORY_LABELS.keys()),
                                 index=list(CATEGORY_LABELS.keys()).index(category),
@@ -1214,7 +1224,7 @@ with st.sidebar:
     st.markdown(f"- 📊 විභාග: **{stats['exams']}**")
 
 # ═══════════════════════════════════════════════
-# AI CHAT
+# AI CHAT — ✅ BUG #4 FIXED
 # ═══════════════════════════════════════════════
 if page == "🤖 AI චැට්":
     st.markdown("# 🤖 AI සහායක")
@@ -1229,7 +1239,6 @@ if page == "🤖 AI චැට්":
     else:
         st.caption("⚡ keyword search — වේගවත්.")
 
-    # Show detected model
     api_key = get_setting('gemini_key')
     if api_key:
         avail_models = get_model_list(api_key)
@@ -1252,8 +1261,12 @@ if page == "🤖 AI චැට්":
             st.markdown(msg["content"])
 
     with st.expander("🎤 හඬින් අසන්න"):
-        audio = st.audio_input("හඬ පටිගත කරන්න", key="voice_rec") if hasattr(st, "audio_input") \
-                else st.file_uploader("හඬ ෆයිල්", type=['wav','mp3','m4a'], key="voice_up")
+        # ✅ FIX #4: voice_counter — rerun වුණාම නැවත transcribe වෙන්නේ නෑ
+        vc = st.session_state.get('voice_counter', 0)
+        audio = (st.audio_input("හඬ පටිගත කරන්න", key=f"voice_rec_{vc}")
+                 if hasattr(st, "audio_input")
+                 else st.file_uploader("හඬ ෆයිල්", type=['wav','mp3','m4a'],
+                                       key=f"voice_up_{vc}"))
         if audio:
             with st.spinner("🎤 හඳුනාගනිමින්..."):
                 bytes_data = audio.read() if hasattr(audio, "read") else audio
@@ -1261,7 +1274,7 @@ if page == "🤖 AI චැට්":
             if err: st.error(f"හඬ දෝෂය: {err}")
             elif text:
                 st.success(f"🎤 ඇසුණේ: **{text}**")
-                if st.button("➡️ යවන්න", type="primary", key="vsend"):
+                if st.button("➡️ යවන්න", type="primary", key=f"vsend_{vc}"):
                     st.session_state.messages.append({"role": "user", "content": text})
                     with st.chat_message("assistant"):
                         key = get_setting('gemini_key')
@@ -1275,6 +1288,8 @@ if page == "🤖 AI චැට්":
                             st.markdown(ans)
                         speak_button(ans)
                     st.session_state.messages.append({"role": "assistant", "content": ans})
+                    # ✅ FIX #4: counter එක increment කරලා widget එක reset කරනවා
+                    st.session_state['voice_counter'] = vc + 1
                     st.rerun()
 
     prompt = st.chat_input("ප්‍රශ්නයක් අසන්න...")
@@ -1374,13 +1389,17 @@ elif page == "📊 විභාග":
                     st.success("✅"); st.rerun()
         exams = fetch_all('exams')
         if exams:
-            import plotly.express as px
+            try:
+                import plotly.express as px
+                has_plotly = True
+            except ImportError:
+                has_plotly = False
             st.markdown(f"### 📋 {len(exams)} entries")
             df = pd.DataFrame(exams)
             df_v = df[['exam_name','student_name','subject','marks','exam_date']].copy()
             df_v.columns = ['විභාගය','ශිෂ්‍යයා','විෂය','ලකුණු','දිනය']
             st.dataframe(df_v, use_container_width=True, hide_index=True)
-            if len(df) > 0:
+            if len(df) > 0 and has_plotly:
                 c1, c2 = st.columns(2)
                 with c1:
                     by_stu = df.groupby('student_name')['marks'].sum().reset_index()
@@ -1640,10 +1659,9 @@ elif page == "⚙️ සැකසුම්":
     key_input = st.text_input("API Key", value=current, type='password')
     if st.button("💾 සුරකින්න", type="primary"):
         set_setting('gemini_key', key_input.strip())
-        get_available_models.clear()  # refresh cached models
+        get_available_models.clear()
         st.success("✅ සුරකින ලදී")
 
-    # Show current available models
     if current:
         st.markdown("### 🤖 ලබා ගත හැකි Gemini Models")
         if st.button("🔄 Model ලැයිස්තුව refresh කරන්න", key="refresh_models"):
@@ -1660,8 +1678,7 @@ elif page == "⚙️ සැකසුම්":
     st.markdown(f"""
     ---
     ### 🤖 Gemini Models (Dynamic)
-    Hardcoded models වෙනුවට **models.list API** එකෙන් ඔයාගේ key එකට 
-    වැඩ කරන models ඉබේම හොයාගන්නවා.
+    **models.list API** එකෙන් ඔයාගේ key එකට වැඩ කරන models ඉබේම හොයාගන්නවා.
     - ප්‍රථම තේරීම: Flash models (වේගවත් + නොමිලේ)
     - 404 error ආවොත් ඊළඟ model එකට auto-fallback
 
@@ -1674,4 +1691,10 @@ elif page == "⚙️ සැකසුම්":
 
     ### 📤 Full Mode
     Limit: **{MAX_PROMPT_CHARS:,}** chars — ලොකු දත්ත auto multipass
+
+    ### 🐛 v2.2 Fixes
+    - ✅ Stream fallback (partial output නොදෙගුණ වේ)
+    - ✅ .xls files (xlrd)
+    - ✅ Multipass error strings filter
+    - ✅ Voice rerun duplicate fix
     """)
