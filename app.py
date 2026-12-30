@@ -1,13 +1,22 @@
 """
-📚 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — v3.2 (Stable)
-Streamlit + SQLite + Gemini + Google Sheets + Voice + GitHub Backup
+📚 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — v3.1
+Streamlit + SQLite(FTS5) + Gemini + Google Sheets + Voice
+════════════════════════════════════════════════════════════
+✅ Free tier: gemini-2.5-flash ප්‍රථමයා (Search Grounding 500 RPD)
+✅ FTS5 BM25 fast search
+✅ Metadata-only listing + pagination
+✅ GitHub auto-backup/restore
+✅ Google Sheets (Public/Private/auto-sync)
+✅ PDF 3-layer extraction (PyMuPDF → pdfplumber → OCR)
+✅ Voice in (Gemini audio) + Voice out (gTTS සිංහල)
+✅ AI Tools (සාරාංශ, ප්‍රශ්න, පරිවර්තන, ගණකය, දින)
+✅ Duplicate detection, citations, diagnostics
 """
 import streamlit as st
 import sqlite3, json, re, os, io, base64, hashlib, ast, operator
 from datetime import datetime, date
 import pandas as pd
 import requests
-import streamlit.components.v1 as components
 
 try:
     from bs4 import BeautifulSoup
@@ -15,7 +24,7 @@ try:
 except Exception:
     HAS_BS4 = False
 try:
-    import fitz  # PyMuPDF
+    import fitz
     HAS_FITZ = True
 except Exception:
     HAS_FITZ = False
@@ -43,9 +52,10 @@ except Exception:
 
 
 # ═══════════════════════════════════════════════
-# CONFIG (DB_PATH කිසිසේත් වෙනස් නොකරන්න)
+# CONFIG
 # ═══════════════════════════════════════════════
 DB_PATH = os.environ.get("PIRIVENA_DB_PATH", "pirivena.db")
+FTS_ENABLED = True
 
 CATEGORIES = {
     "circular": "📜 චක්‍රලේඛ",
@@ -56,12 +66,12 @@ CATEGORIES = {
     "other":    "📦 වෙනත්",
 }
 
-UA = {"User-Agent": "Mozilla/5.0 (compatible; PirivenaAI/3.2)"}
+UA = {"User-Agent": "Mozilla/5.0 (compatible; PirivenaAI/3.1)"}
 
 SYSTEM_PROMPT = """ඔබ "පිරිවෙන් AI දැනුම් සහායකයා" — ශ්‍රී ලංකාවේ පිරිවෙන් අධ්‍යාපන පද්ධතිය පිළිබඳ විශේෂඥ AI සහායකයෙකි.
 
 පිළිතුරු සපයන ක්‍රමය:
-1. පළමුව "අදාළ ලේඛන (සම්පූර්ණ පෙළෙන්)" කොටසේ ඇති අභ්‍යන්තර දැනුම් මූලාශ්‍ර පරීක්ෂා කරන්න. අදාළ තොරතුරු එහි ඇත්නම් එය පදනම් කරගෙන පිළිතුරු දෙන්න. එවිට අදාළ මූලාශ්‍ර අංකය [1], [2] ලෙස යෙදන්න.
+1. පළමුව "අදාළ ලේඛන" කොටසේ ඇති අභ්‍යන්තර දැනුම් මූලාශ්‍ර පරීක්ෂා කරන්න. අදාළ තොරතුරු එහි ඇත්නම් එය පදනම් කරගෙන පිළිතුරු දෙන්න. එවිට අදාළ මූලාශ්‍ර අංකය [1], [2] ලෙස යෙදන්න.
 2. අභ්‍යන්තර මූලාශ්‍රවල නොමැති හෝ නවතම තොරතුරු අවශ්‍ය නම් Google Search භාවිත කරන්න. වෙබ් අඩවියෙන් ලබාගත් තොරතුරු සඳහා අදාළ URL එක සඳහන් කරන්න.
 3. "පුස්තකාලයේ ඇති ලේඛන (මාතෘකා පමණි)" ලැයිස්තුවේ ලේඛනයක් ගැන අහන්නේ නම්, එහි අන්තර්ගතය "අදාළ ලේඛන" කොටසේ නැත්නම් "එම ලේඛනයේ පෙළ මෙහි නොමැත" කියා පැහැදිලිව කියන්න. අනුමාන නොකරන්න.
 4. පිළිතුර අවසානයේ "📚 මූලාශ්‍ර" කොටසක් දාන්න — අභ්‍යන්තර: [1] මාතෘකාව · වෙබ්: URL.
@@ -75,7 +85,7 @@ WELCOME = {
     "content": (
         "👋 ආයුබෝවන්! මම පිරිවෙන් AI සහායකයා.\n\n"
         "📚 අභ්‍යන්තර දැනුම් ගබඩාව (චක්‍රලේඛ, විෂය නිර්දේශ, PDF, Google Sheets) සහ "
-        "🌐 නිල වෙබ් අඩවි සසඳා සිංහලෙන් නිවැරදි පිළිතුරු දෙනවා.\n\n"
+        "🌐 නිල වෙබ් අඩවි සසඳා සිංහලෙන් නිවැරදි පිළිතුරු දෙනවා. සෑම පිළිතුරකටම මූලාශ්‍ර සහිතයි.\n\n"
         "🎤 හඬින් අසන්නත් පුළුවන් — පහළ 'හඬින් අසන්න' විවෘත කරන්න.\n"
         "ප්‍රශ්නයක් අහන්න 👇"
     ),
@@ -87,7 +97,8 @@ WELCOME = {
 # ═══════════════════════════════════════════════
 def _secret(name, default=""):
     try:
-        return st.secrets[name]
+        v = st.secrets[name]
+        return v
     except Exception:
         return os.environ.get(name.upper(), default)
 
@@ -103,10 +114,10 @@ ADMIN_USERNAME = str(_secret("admin_username", "admin"))
 ADMIN_PASSWORD = str(_secret("admin_password", "pirivena123"))
 GEMINI_API_KEY = _clean_key(_secret("gemini_api_key", ""))
 
-GH_TOKEN = _clean_key(_secret("github_token", ""))
-GH_REPO = str(_secret("github_repo", "") or "").strip()
-GH_PATH = str(_secret("github_db_path", "pirivena.db") or "pirivena.db").strip()
-GH_BRANCH = str(_secret("github_branch", "main") or "main").strip()
+GH_TOKEN = str(_secret("github_token", "") or "")
+GH_REPO = str(_secret("github_repo", "") or "")
+GH_PATH = str(_secret("github_db_path", "pirivena.db") or "pirivena.db")
+GH_BRANCH = str(_secret("github_branch", "main") or "main")
 
 
 def _service_account_info():
@@ -127,7 +138,7 @@ def _service_account_info():
 
 
 # ═══════════════════════════════════════════════
-# DATABASE (FTS නැතුව වේගවත් Cached Search)
+# DATABASE
 # ═══════════════════════════════════════════════
 @st.cache_resource(show_spinner=False)
 def _db_conn():
@@ -142,40 +153,70 @@ def _db_conn():
     return conn
 
 
-SCHEMA_STATEMENTS = [
-    """CREATE TABLE IF NOT EXISTS documents (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        content TEXT NOT NULL,
-        category TEXT DEFAULT 'other',
-        doc_no TEXT DEFAULT '',
-        date TEXT DEFAULT '',
-        tags TEXT DEFAULT '',
-        pdf_url TEXT DEFAULT '',
-        source_url TEXT DEFAULT '',
-        source TEXT DEFAULT 'manual',
-        content_hash TEXT DEFAULT '',
-        content_len INTEGER DEFAULT 0,
-        created_at TEXT,
-        updated_at TEXT
-    )""",
-    "CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category)",
-    "CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash)",
-    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
-    "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)",
-    """CREATE TABLE IF NOT EXISTS sheet_sources (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sheet_id TEXT NOT NULL,
-        label TEXT DEFAULT '',
-        mode TEXT DEFAULT 'public',
-        default_category TEXT DEFAULT '',
-        auto_sync INTEGER DEFAULT 1,
-        last_sync TEXT DEFAULT '',
-        created_at TEXT,
-        UNIQUE(sheet_id, mode)
-    )""",
-]
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    category TEXT DEFAULT 'other',
+    doc_no TEXT DEFAULT '',
+    date TEXT DEFAULT '',
+    tags TEXT DEFAULT '',
+    pdf_url TEXT DEFAULT '',
+    source_url TEXT DEFAULT '',
+    source TEXT DEFAULT 'manual',
+    content_hash TEXT DEFAULT '',
+    content_len INTEGER DEFAULT 0,
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_documents_category ON documents(category);
+CREATE INDEX IF NOT EXISTS idx_documents_created ON documents(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_documents_hash ON documents(content_hash);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS sheet_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sheet_id TEXT NOT NULL,
+    label TEXT DEFAULT '',
+    mode TEXT DEFAULT 'public',
+    default_category TEXT DEFAULT '',
+    auto_sync INTEGER DEFAULT 1,
+    last_sync TEXT DEFAULT '',
+    created_at TEXT,
+    UNIQUE(sheet_id, mode)
+);
+"""
+
+
+def _setup_fts(conn):
+    """✅ FTS5 setup — invalid 'categories' tokenizer ඉවත් කළා."""
+    global FTS_ENABLED
+    try:
+        conn.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+                title, content, tags,
+                content='documents', content_rowid='id'
+            )
+        """)
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_ai AFTER INSERT ON documents BEGIN
+            INSERT INTO documents_fts(rowid, title, content, tags)
+            VALUES (new.id, new.title, new.content, new.tags); END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_ad AFTER DELETE ON documents BEGIN
+            INSERT INTO documents_fts(documents_fts, rowid, title, content, tags)
+            VALUES('delete', old.id, old.title, old.content, old.tags); END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN
+            INSERT INTO documents_fts(documents_fts, rowid, title, content, tags)
+            VALUES('delete', old.id, old.title, old.content, old.tags);
+            INSERT INTO documents_fts(rowid, title, content, tags)
+            VALUES (new.id, new.title, new.content, new.tags); END""")
+        n_doc = conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"]
+        n_fts = conn.execute("SELECT COUNT(*) c FROM documents_fts").fetchone()["c"]
+        if n_doc and not n_fts:
+            conn.execute("INSERT INTO documents_fts(documents_fts) VALUES('rebuild')")
+        FTS_ENABLED = True
+    except Exception:
+        FTS_ENABLED = False
 
 
 def make_hash(title, content):
@@ -185,54 +226,48 @@ def make_hash(title, content):
 
 def init_db():
     conn = _db_conn()
-    for stmt in SCHEMA_STATEMENTS:
-        try:
-            conn.execute(stmt)
-        except Exception:
-            pass
-    conn.commit()
-
-    # missing column safe-add
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
-    for col, ddl in [
-        ("content_hash", "ALTER TABLE documents ADD COLUMN content_hash TEXT DEFAULT ''"),
-        ("content_len", "ALTER TABLE documents ADD COLUMN content_len INTEGER DEFAULT 0"),
-    ]:
-        if col not in cols:
-            try:
-                conn.execute(ddl)
-                conn.commit()
-            except Exception:
-                pass
-
-    # backfill
     try:
-        rows = conn.execute(
-            "SELECT id, title, content FROM documents WHERE content_hash='' OR content_hash IS NULL OR content_len=0"
-        ).fetchall()
-        for r in rows:
-            try:
-                conn.execute(
-                    "UPDATE documents SET content_hash=?, content_len=? WHERE id=?",
-                    (make_hash(r["title"], r["content"]), len(r["content"] or ""), r["id"]),
-                )
-            except Exception:
-                pass
-        conn.commit()
-    except Exception:
-        pass
+        conn.executescript(SCHEMA)
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e).lower():
+            raise
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
+    if "content_hash" not in cols:
+        try:
+            conn.execute("ALTER TABLE documents ADD COLUMN content_hash TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
+    if "content_len" not in cols:
+        try:
+            conn.execute("ALTER TABLE documents ADD COLUMN content_len INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+    rows = conn.execute(
+        "SELECT id, title, content FROM documents WHERE content_hash='' OR content_hash IS NULL OR content_len=0"
+    ).fetchall()
+    for r in rows:
+        try:
+            conn.execute(
+                "UPDATE documents SET content_hash=?, content_len=? WHERE id=?",
+                (make_hash(r["title"], r["content"]), len(r["content"] or ""), r["id"]),
+            )
+        except Exception:
+            continue
+    conn.commit()
+    _setup_fts(conn)
+    conn.commit()
 
 
 def db_version():
-    try:
-        row = _db_conn().execute("SELECT value FROM meta WHERE key='version'").fetchone()
-        return int(row["value"]) if row else 0
-    except Exception:
-        return 0
+    row = _db_conn().execute("SELECT value FROM meta WHERE key='version'").fetchone()
+    return int(row["value"]) if row else 0
 
 
 def _mark_dirty():
-    st.session_state["_backup_dirty"] = True
+    try:
+        st.session_state["_backup_dirty"] = True
+    except Exception:
+        pass
 
 
 def bump_version():
@@ -250,18 +285,27 @@ def db_count():
         return 0
 
 
+def get_setting(key, default=""):
+    row = _db_conn().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key, value):
+    conn = _db_conn()
+    conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, str(value)))
+    conn.commit()
+
+
 def db_save_document(doc, doc_id=None, skip_duplicates=True):
     conn = _db_conn()
     now = datetime.now().isoformat()
     title = (doc.get("title") or "").strip() or "ලේඛනය"
     content = doc.get("content") or ""
     h = make_hash(title, content)
-
     if doc_id is None and skip_duplicates:
         row = conn.execute("SELECT id FROM documents WHERE content_hash=? LIMIT 1", (h,)).fetchone()
         if row:
             return row["id"], False
-
     if doc_id:
         conn.execute("""UPDATE documents SET title=?, content=?, category=?, doc_no=?, date=?,
             tags=?, pdf_url=?, source_url=?, source=?, content_hash=?, content_len=?, updated_at=?
@@ -274,7 +318,6 @@ def db_save_document(doc, doc_id=None, skip_duplicates=True):
         conn.commit()
         bump_version()
         return doc_id, True
-
     cur = conn.execute("""INSERT INTO documents
         (title, content, category, doc_no, date, tags, pdf_url, source_url, source,
          content_hash, content_len, created_at, updated_at)
@@ -298,7 +341,6 @@ def db_bulk_insert(docs, skip_duplicates=True):
         existing = {r["content_hash"] for r in conn.execute(
             "SELECT content_hash FROM documents WHERE content_hash != ''"
         ).fetchall()}
-
     rows = []
     for d in docs:
         title = (d.get("title") or "").strip() or "ලේඛනය"
@@ -313,7 +355,6 @@ def db_bulk_insert(docs, skip_duplicates=True):
             d.get("source_url", ""), d.get("source", "google_sheet"), h,
             len(content), now, now,
         ))
-
     if rows:
         conn.executemany("""INSERT INTO documents
             (title, content, category, doc_no, date, tags, pdf_url, source_url, source,
@@ -337,11 +378,7 @@ def cached_stats(version):
     total = conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"]
     rows = conn.execute("SELECT category, COUNT(*) c FROM documents GROUP BY category").fetchall()
     chars = conn.execute("SELECT COALESCE(SUM(content_len),0) c FROM documents").fetchone()["c"]
-    return {
-        "total": total,
-        "by_category": {r["category"]: r["c"] for r in rows},
-        "chars": chars,
-    }
+    return {"total": total, "by_category": {r["category"]: r["c"] for r in rows}, "chars": chars}
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -351,16 +388,15 @@ def cached_document(doc_id, version):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def cached_all_docs(version):
-    """සියලුම ලේඛන වේගයෙන් සොයන්න memory එකට load කරගන්නවා."""
+def cached_catalog(version, limit=400):
     rows = _db_conn().execute(
-        "SELECT * FROM documents ORDER BY created_at DESC"
+        "SELECT id, title, category, date FROM documents ORDER BY created_at DESC LIMIT ?", (limit,)
     ).fetchall()
     return [dict(r) for r in rows]
 
 
 # ═══════════════════════════════════════════════
-# FAST SEARCH (Python + SQL hybrid)
+# RETRIEVAL
 # ═══════════════════════════════════════════════
 STOPWORDS = {
     "මොකද", "මොනවද", "කොහොමද", "කීයද", "කවුද", "කොහෙද", "කවදද", "ගැන",
@@ -377,18 +413,42 @@ def tokenize(text):
     return [w for w in dict.fromkeys(words) if w not in STOPWORDS][:15]
 
 
-def score_document(doc, terms):
-    title = (doc.get("title") or "").lower()
-    content = (doc.get("content") or "").lower()
-    tags = (doc.get("tags") or "").lower()
-    doc_no = (doc.get("doc_no") or "").lower()
-    score = 0.0
+def db_search_ids(query, limit=20):
+    terms = tokenize(query)
+    if not terms:
+        return []
+    conn = _db_conn()
+    if FTS_ENABLED:
+        fts_q = " OR ".join(f"{t}*" for t in terms)
+        try:
+            rows = conn.execute(
+                """SELECT rowid AS id, bm25(documents_fts, 8.0, 2.0, 5.0) AS rank
+                   FROM documents_fts WHERE documents_fts MATCH ?
+                   ORDER BY rank LIMIT ?""", (fts_q, limit)
+            ).fetchall()
+            if rows:
+                return [(r["id"], r["rank"]) for r in rows]
+        except sqlite3.OperationalError:
+            pass
+    conds, params = [], []
     for t in terms:
-        score += title.count(t) * 10
-        score += tags.count(t) * 6
-        score += doc_no.count(t) * 8
-        score += content.count(t) * 2
-    return score
+        like = f"%{t}%"
+        conds.append("(title LIKE ? OR content LIKE ? OR tags LIKE ?)")
+        params += [like, like, like]
+    rows = conn.execute(
+        f"SELECT id, 0.0 AS rank FROM documents WHERE {' OR '.join(conds)} ORDER BY created_at DESC LIMIT ?",
+        params + [limit],
+    ).fetchall()
+    return [(r["id"], r["rank"]) for r in rows]
+
+
+def db_get_documents(ids):
+    if not ids:
+        return []
+    ph = ",".join("?" * len(ids))
+    rows = _db_conn().execute(f"SELECT * FROM documents WHERE id IN ({ph})", list(ids)).fetchall()
+    by_id = {r["id"]: dict(r) for r in rows}
+    return [by_id[i] for i in ids if i in by_id]
 
 
 def _recency_score(created_at):
@@ -400,32 +460,59 @@ def _recency_score(created_at):
         return 0.0
 
 
+def db_recent_documents(k=8, category=None):
+    conn = _db_conn()
+    if category:
+        rows = conn.execute("SELECT * FROM documents WHERE category=? ORDER BY created_at DESC LIMIT ?", (category, k)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM documents ORDER BY created_at DESC LIMIT ?", (k,)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def search_documents(query, k=8, category=None):
-    docs = cached_all_docs(db_version())
+    results = db_search_ids(query, limit=max(k * 4, 24))
+    if not results:
+        return db_recent_documents(k, category)
+    ids = [i for i, _ in results]
+    docs = db_get_documents(ids)
     if category:
         docs = [d for d in docs if d.get("category") == category]
-    if not docs:
-        return []
-    terms = tokenize(query)
-    if not terms:
-        return docs[:k]
-    scored = []
-    for d in docs:
-        s = score_document(d, terms)
-        if s > 0:
-            scored.append((s + _recency_score(d.get("created_at")), d))
-    if not scored:
-        return docs[:k]
-    scored.sort(key=lambda x: -x[0])
-    return [d for _, d in scored[:k]]
+    scores = {i: (-rank if rank else 0.0) for i, rank in results}
+    docs.sort(key=lambda d: scores.get(d["id"], 0) + 2.0 * _recency_score(d.get("created_at")), reverse=True)
+    return docs[:k]
+
+
+def db_count_documents(category=None, search=None):
+    conn = _db_conn()
+    if search:
+        ids = [i for i, _ in db_search_ids(search, limit=500)]
+        if not ids:
+            return 0
+        ph = ",".join("?" * len(ids))
+        if category:
+            return conn.execute(f"SELECT COUNT(*) c FROM documents WHERE id IN ({ph}) AND category=?", ids + [category]).fetchone()["c"]
+        return conn.execute(f"SELECT COUNT(*) c FROM documents WHERE id IN ({ph})", ids).fetchone()["c"]
+    if category:
+        return conn.execute("SELECT COUNT(*) c FROM documents WHERE category=?", (category,)).fetchone()["c"]
+    return conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"]
 
 
 def db_list_documents(category=None, search=None, limit=30, offset=0):
     conn = _db_conn()
     cols = "id, title, category, doc_no, date, tags, source, source_url, pdf_url, created_at, content_len"
     if search:
-        matched = search_documents(search, k=500, category=category)
-        return matched[offset:offset + limit]
+        ids = [i for i, _ in db_search_ids(search, limit=500)]
+        if not ids:
+            return []
+        ph = ",".join("?" * len(ids))
+        q = f"SELECT {cols} FROM documents WHERE id IN ({ph})"
+        params = list(ids)
+        if category:
+            q += " AND category=?"
+            params.append(category)
+        q += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+        params += [limit, offset]
+        return [dict(r) for r in conn.execute(q, params).fetchall()]
     q = f"SELECT {cols} FROM documents"
     params = []
     if category:
@@ -436,32 +523,21 @@ def db_list_documents(category=None, search=None, limit=30, offset=0):
     return [dict(r) for r in conn.execute(q, params).fetchall()]
 
 
-def db_count_documents(category=None, search=None):
-    if search:
-        return len(search_documents(search, k=10000, category=category))
-    conn = _db_conn()
-    if category:
-        return conn.execute("SELECT COUNT(*) c FROM documents WHERE category=?", (category,)).fetchone()["c"]
-    return conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"]
-
-
 def build_context(query, docs):
-    all_docs = cached_all_docs(db_version())
+    catalog = cached_catalog(db_version(), 300)
     cat_lines, used = [], 0
-    for r in all_docs[:300]:
-        line = f"- [ID {r['id']}] {str(r['title'])[:90]}"
+    for r in catalog:
+        line = f"- (ID {r['id']}) {str(r['title'])[:90]}"
         if used + len(line) > 6000:
             break
         cat_lines.append(line)
         used += len(line)
-
     parts = []
     if cat_lines:
         parts.append("### පුස්තකාලයේ ඇති ලේඛන (මාතෘකා පමණි)\n" + "\n".join(cat_lines))
-
     if docs:
-        budget = max(14000, 56000 - used)
-        per = max(2000, min(10000, budget // max(1, len(docs))))
+        budget = max(12000, 52000 - used)
+        per = max(1800, min(9000, budget // max(1, len(docs))))
         doc_parts = []
         for i, d in enumerate(docs, 1):
             meta_items = []
@@ -471,22 +547,18 @@ def build_context(query, docs):
                 meta_items.append(f"දිනය: {d['date']}")
             meta_items.append(CATEGORIES.get(d.get("category"), d.get("category") or ""))
             content = (d.get("content") or "").strip()
-            doc_parts.append(
-                f"[{i}] {d['title']}\n({' · '.join(meta_items)})\n{content[:per]}"
-            )
+            doc_parts.append(f"[{i}] {d['title']}\n({' · '.join(meta_items)})\n{content[:per]}")
         parts.append("### අදාළ ලේඛන (සම්පූර්ණ පෙළෙන්)\n\n" + "\n\n".join(doc_parts))
-
     return "\n\n".join(parts) if parts else "(දැනුම් ගබඩාව හිස්)"
 
 
 # ═══════════════════════════════════════════════
-# GEMINI (AQ. Key + UTF-8 SSE)
+# GEMINI — ✅ 2.5-flash ප්‍රථමයා (free tier grounding)
 # ═══════════════════════════════════════════════
 FALLBACK_MODELS = [
-    "gemini-flash-latest",
-    "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-flash-latest",
     "gemini-2.0-flash",
 ]
 
@@ -498,8 +570,7 @@ def cached_models(api_key):
     try:
         r = requests.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            headers={"x-goog-api-key": api_key},
-            timeout=20,
+            headers={"x-goog-api-key": api_key}, timeout=20,
         )
         if r.status_code != 200:
             return FALLBACK_MODELS
@@ -515,13 +586,19 @@ def cached_models(api_key):
 
         def _sort(n):
             low = n.lower()
-            if low == "gemini-flash-latest":
+            # ✅ 2.5-flash + 2.5-flash-lite — free tier + Search Grounding (500 RPD)
+            if low == "gemini-2.5-flash":
                 return (0, 0.0, n)
+            if low == "gemini-2.5-flash-lite":
+                return (1, 0.0, n)
+            # අනිත් flash models (fallback)
             if "flash" in low:
                 nums = re.findall(r"\d+(?:\.\d+)?", low)
                 v = float(nums[0]) if nums else 0.0
-                return (1, -v, n)
-            return (2, 0.0, n)
+                return (2, -v, n)
+            if low == "gemini-flash-latest":
+                return (3, 0.0, n)
+            return (4, 0.0, n)
 
         names = sorted(set(names), key=_sort)
         return names or FALLBACK_MODELS
@@ -557,24 +634,16 @@ def _sse_events(resp):
 def stream_gemini(body, api_key):
     last_err = ""
     for model in cached_models(api_key):
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:streamGenerateContent?alt=sse"
-        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
         try:
             with requests.post(
                 url,
-                headers={
-                    "x-goog-api-key": api_key,
-                    "Content-Type": "application/json",
-                },
-                json=body,
-                stream=True,
-                timeout=300,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=body, stream=True, timeout=300,
             ) as resp:
                 resp.encoding = "utf-8"
                 if resp.status_code != 200:
-                    last_err = f"{model}: HTTP {resp.status_code} — {resp.text[:180]}"
+                    last_err = f"{model}: HTTP {resp.status_code} — {resp.text[:160]}"
                     continue
                 got = False
                 for kind, payload in _sse_events(resp):
@@ -610,15 +679,10 @@ def stream_answer(query, docs, api_key, use_web, acc):
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-        "generationConfig": {
-            "temperature": 0.25,
-            "topP": 0.9,
-            "maxOutputTokens": 8192,
-        },
+        "generationConfig": {"temperature": 0.25, "topP": 0.9, "maxOutputTokens": 8192},
     }
     if use_web:
         body["tools"] = [{"google_search": {}}]
-
     yielded = False
     for kind, payload in stream_gemini(body, api_key):
         if kind == "text":
@@ -642,23 +706,19 @@ def gemini_ping(api_key):
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={
-                    "x-goog-api-key": api_key,
-                    "Content-Type": "application/json",
-                },
-                json=body,
-                timeout=60,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=body, timeout=60,
             )
             if r.status_code == 200:
                 return True, model, None
-            err = f"{model}: HTTP {r.status_code} — {r.text[:180]}"
+            err = f"{model}: HTTP {r.status_code} — {r.text[:160]}"
         except Exception as e:
             err = f"{model}: {e}"
     return False, None, err
 
 
 # ═══════════════════════════════════════════════
-# VOICE (TTS + STT)
+# VOICE
 # ═══════════════════════════════════════════════
 def clean_for_tts(text):
     t = re.sub(r"```.*?```", " ", text or "", flags=re.S)
@@ -687,33 +747,12 @@ def tts_audio(text):
         return b""
 
 
-def speak_fallback_html(text):
-    safe = clean_for_tts(text)[:600].replace("\\", "\\\\").replace("`", "'").replace('"', '\\"')
-    components.html(f"""
-    <button onclick="spk()" style="padding:6px 14px;border-radius:8px;border:1px solid #EFE3C9;
-        background:#F8F1E2;color:#5A1111;cursor:pointer;font-family:sans-serif;">🔊 කියවන්න (Browser)</button>
-    <script>
-    function spk() {{
-        if ('speechSynthesis' in window) {{
-            window.speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance("{safe}");
-            u.lang = 'si-LK'; u.rate = 1;
-            window.speechSynthesis.speak(u);
-        }} else alert('Browser එකේ හඬ නොමැත');
-    }}
-    </script>
-    """, height=45)
-
-
 def transcribe_gemini(audio_bytes, api_key):
-    if not api_key or not audio_bytes:
-        return None, "no key/audio"
-    mime = "audio/wav" if audio_bytes[:4] == b"RIFF" else "audio/webm"
     b64 = base64.b64encode(audio_bytes).decode("ascii")
     body = {
         "contents": [{"role": "user", "parts": [
-            {"text": "Transcribe this audio in Sinhala or English exactly. Return only the transcript."},
-            {"inlineData": {"mimeType": mime, "data": b64}},
+            {"text": "Transcribe the following audio exactly. Return only the transcript text, no extra words."},
+            {"inlineData": {"mimeType": "audio/wav", "data": b64}},
         ]}],
         "generationConfig": {"temperature": 0.0},
     }
@@ -721,12 +760,8 @@ def transcribe_gemini(audio_bytes, api_key):
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={
-                    "x-goog-api-key": api_key,
-                    "Content-Type": "application/json",
-                },
-                json=body,
-                timeout=120,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=body, timeout=120,
             )
             if r.status_code == 200:
                 parts = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
@@ -752,7 +787,7 @@ def transcribe_sr(audio_bytes):
 
 def transcribe_audio(audio_bytes, api_key):
     if api_key:
-        txt, _ = transcribe_gemini(audio_bytes, api_key)
+        txt, err = transcribe_gemini(audio_bytes, api_key)
         if txt:
             return txt, None
     return transcribe_sr(audio_bytes)
@@ -778,7 +813,7 @@ def fetch_public_sheet(sheet_id):
         if r.status_code != 200:
             return None, f"HTTP {r.status_code} — Sheet එක public ද?"
         ctype = (r.headers.get("Content-Type") or "").lower()
-        if "html" in ctype or r.content.lstrip().startswith(b"<"):
+        if "html" in ctype:
             return None, "Sheet එක public නෑ — Share → Anyone with the link → Viewer"
         try:
             sheets = pd.read_excel(io.BytesIO(r.content), sheet_name=None, engine="openpyxl")
@@ -800,7 +835,7 @@ def fetch_private_sheet(sheet_id):
         return None, "google-api-python-client / google-auth install කරන්න"
     sa = _service_account_info()
     if not sa:
-        return None, "Secrets හි `google_service_account` නෑ"
+        return None, "Secrets හි `google_service_account` නෑ (service account JSON එක දාන්න)"
     try:
         creds = service_account.Credentials.from_service_account_info(
             sa, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"]
@@ -909,12 +944,10 @@ def df_to_docs(df, source="google_sheet", default_category=""):
     c_tags = _find_col(df, COL_ALIASES["tags"])
     c_pdf = _find_col(df, COL_ALIASES["pdf_url"])
     c_src = _find_col(df, COL_ALIASES["source_url"])
-
     if not c_title:
         if len(df.columns) == 0:
             return []
         c_title = df.columns[0]
-
     docs = []
     for _, row in df.iterrows():
         try:
@@ -924,7 +957,6 @@ def df_to_docs(df, source="google_sheet", default_category=""):
             title = str(tr).strip()
             if not title or title.lower() == "nan":
                 continue
-
             content = ""
             if c_content and pd.notna(row.get(c_content)):
                 content = str(row[c_content]).strip()
@@ -937,23 +969,17 @@ def df_to_docs(df, source="google_sheet", default_category=""):
                 content = " | ".join(parts)
             if not content.strip():
                 content = title
-
             cat = match_category(row.get(c_cat)) if c_cat else "other"
             if cat == "other" and default_category:
                 cat = default_category
-
             date_val = str(row[c_date]).strip()[:10] if c_date and pd.notna(row.get(c_date)) else ""
             tags = ""
             if c_tags and pd.notna(row.get(c_tags)):
                 tags = re.sub(r"[,;|]+", ", ", str(row[c_tags]).strip())
-
             docs.append({
-                "title": title,
-                "content": content,
-                "category": cat,
+                "title": title, "content": content, "category": cat,
                 "doc_no": str(row[c_no]).strip() if c_no and pd.notna(row.get(c_no)) else "",
-                "date": date_val,
-                "tags": tags,
+                "date": date_val, "tags": tags,
                 "pdf_url": str(row[c_pdf]).strip() if c_pdf and pd.notna(row.get(c_pdf)) else "",
                 "source_url": str(row[c_src]).strip() if c_src and pd.notna(row.get(c_src)) else "",
                 "source": source,
@@ -1026,20 +1052,10 @@ def sync_all_sources(force=False, stale_hours=6):
 
 
 # ═══════════════════════════════════════════════
-# GITHUB BACKUP (WAL Checkpoint සමඟ)
+# GITHUB BACKUP
 # ═══════════════════════════════════════════════
 def github_enabled():
     return bool(GH_TOKEN and GH_REPO)
-
-
-def _checkpoint_wal():
-    try:
-        c = sqlite3.connect(DB_PATH, timeout=30)
-        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        c.commit()
-        c.close()
-    except Exception:
-        pass
 
 
 def github_download():
@@ -1047,12 +1063,8 @@ def github_download():
         api = f"https://api.github.com/repos/{GH_REPO}/contents/{GH_PATH}"
         r = requests.get(
             api,
-            headers={
-                "Authorization": f"Bearer {GH_TOKEN}",
-                "Accept": "application/vnd.github.raw",
-            },
-            params={"ref": GH_BRANCH},
-            timeout=60,
+            headers={"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github.raw"},
+            params={"ref": GH_BRANCH}, timeout=60,
         )
         if r.status_code == 200 and r.content.startswith(b"SQLite format 3"):
             return r.content
@@ -1065,12 +1077,15 @@ def github_put_db(message="auto backup"):
     if not github_enabled():
         return False, "GitHub secrets නෑ"
     try:
-        _checkpoint_wal()
+        conn = _db_conn()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:
+            pass
         with open(DB_PATH, "rb") as f:
             data = f.read()
     except Exception as e:
         return False, str(e)
-
     api = f"https://api.github.com/repos/{GH_REPO}/contents/{GH_PATH}"
     headers = {
         "Authorization": f"Bearer {GH_TOKEN}",
@@ -1083,7 +1098,6 @@ def github_put_db(message="auto backup"):
             sha = r.json().get("sha")
     except Exception:
         pass
-
     payload = {
         "message": f"☁️ {message}",
         "content": base64.b64encode(data).decode("ascii"),
@@ -1091,7 +1105,6 @@ def github_put_db(message="auto backup"):
     }
     if sha:
         payload["sha"] = sha
-
     try:
         r = requests.put(api, headers=headers, json=payload, timeout=120)
         if r.status_code in (200, 201):
@@ -1102,7 +1115,7 @@ def github_put_db(message="auto backup"):
 
 
 def restore_db_bytes(data):
-    # ⚠️ DB_PATH global declaration එකක් නෑ — reassign කරන්නේ නෑ
+    """✅ No global DB_PATH — DB_PATH read-only usage."""
     try:
         conn = _db_conn()
         conn.close()
@@ -1134,7 +1147,6 @@ def extract_pdf_text(file):
     pages = 0
     text = ""
     err = None
-
     if HAS_FITZ:
         try:
             doc = fitz.open(stream=data, filetype="pdf")
@@ -1150,7 +1162,6 @@ def extract_pdf_text(file):
             text = "\n\n".join(chunks)
         except Exception as e:
             err = f"PyMuPDF: {e}"
-
     if len(text.strip()) < 80 and HAS_PDFPLUMBER:
         try:
             with pdfplumber.open(io.BytesIO(data)) as pdf:
@@ -1172,7 +1183,6 @@ def extract_pdf_text(file):
                 text = "\n\n".join(chunks)
         except Exception as e:
             err = (err + " · " if err else "") + f"pdfplumber: {e}"
-
     if len(text.strip()) < 80 and HAS_OCR and HAS_FITZ:
         try:
             doc = fitz.open(stream=data, filetype="pdf")
@@ -1189,7 +1199,6 @@ def extract_pdf_text(file):
             text = "\n\n".join(chunks)
         except Exception as e:
             err = (err + " · " if err else "") + f"OCR: {e}"
-
     if len(text.strip()) < 40:
         return "", pages, err or "PDF එකේ පෙළක් හමු නොවීය (scan කළ PDF නම් OCR අවශ්‍යයි)"
     return text.strip(), pages, None
@@ -1244,10 +1253,8 @@ def _doc_dialog_body(doc_id):
     st.markdown("---")
     c1, c2, c3 = st.columns(3)
     md = f"# {doc['title']}\n\n{doc.get('date','')}\n\n{content}"
-    c1.download_button(
-        "⬇️ .md", data=md.encode("utf-8"), file_name=f"doc_{doc['id']}.md",
-        mime="text/markdown", key=f"dl_doc_{doc['id']}"
-    )
+    c1.download_button("⬇️ .md", data=md.encode("utf-8"), file_name=f"doc_{doc['id']}.md",
+                       mime="text/markdown", key=f"dl_doc_{doc['id']}")
     if doc.get("pdf_url"):
         c2.link_button("📕 PDF", doc["pdf_url"])
     if doc.get("source_url"):
@@ -1322,12 +1329,9 @@ def handle_prompt(prompt, use_web, deep):
         st.markdown(prompt)
     with st.chat_message("assistant", avatar="🪷"):
         if not GEMINI_API_KEY:
-            st.error("Gemini API key සකසා නැත.")
-            st.session_state.messages.append({
-                "role": "assistant", "content": "⚠️ Gemini API key සකසා නැත."
-            })
+            st.error("Gemini API key සකසා නැත. Streamlit Cloud → Settings → Secrets වෙත යන්න.")
+            st.session_state.messages.append({"role": "assistant", "content": "⚠️ Gemini API key සකසා නැත."})
             return
-
         k = 14 if deep else 8
         docs = search_documents(prompt, k=k)
         acc = GroundingAccumulator()
@@ -1337,27 +1341,19 @@ def handle_prompt(prompt, use_web, deep):
         if not answer:
             answer = "⚠️ පිළිතුරක් ලැබුණේ නැත."
         render_sources(docs, acc.sources, prefix=f"new{len(st.session_state.messages)}")
-
         audio = None
         if st.session_state.get("voice_out", True) and HAS_TTS:
             with st.spinner("🔊 හඬ සාදමින්..."):
                 audio = tts_audio(answer)
             if audio:
                 st.audio(audio, format="audio/mp3", autoplay=True)
-            else:
-                speak_fallback_html(answer)
-
         st.session_state.messages.append({
             "role": "assistant",
             "content": answer,
-            "docs": [
-                {k2: d.get(k2) for k2 in ("id", "title", "category", "doc_no", "source_url")}
-                for d in docs
-            ],
+            "docs": [{k2: d.get(k2) for k2 in ("id", "title", "category", "doc_no", "source_url")} for d in docs],
             "web_sources": acc.sources,
             "audio": audio if audio and len(audio) < 3_000_000 else None,
         })
-
     if len(st.session_state.messages) > 40:
         st.session_state.messages = st.session_state.messages[-40:]
 
@@ -1366,7 +1362,6 @@ def page_chat():
     st.markdown("# 🤖 පිරිවෙන් AI සහායකයා")
     if not GEMINI_API_KEY:
         st.warning("⚠️ Gemini API key එක සකසා නැත. Secrets හි `gemini_api_key` දාන්න.")
-
     c1, c2 = st.columns(2)
     with c1:
         use_web = st.checkbox("🌐 වෙබ් සෙවුම (Google Search)", value=True, key="chat_web")
@@ -1387,8 +1382,6 @@ def page_chat():
                         audio = tts_audio(msg["content"])
                         if audio:
                             st.audio(audio, format="audio/mp3", autoplay=True)
-                        else:
-                            speak_fallback_html(msg["content"])
             render_sources(msg.get("docs") or [], msg.get("web_sources") or [], prefix=f"m{idx}")
 
     if len(st.session_state.messages) <= 1:
@@ -1414,10 +1407,8 @@ def page_chat():
             f"### {'පරිශීලක' if m['role']=='user' else 'සහායක'}\n\n{m['content']}"
             for m in st.session_state.messages
         )
-        st.download_button(
-            "⬇️ චැට් export", data=md.encode("utf-8"),
-            file_name="pirivena_chat.md", mime="text/markdown", key="export_chat"
-        )
+        st.download_button("⬇️ චැට් export", data=md.encode("utf-8"),
+                           file_name="pirivena_chat.md", mime="text/markdown", key="export_chat")
 
     vc = st.session_state.get("voice_counter", 0)
     with st.expander("🎤 හඬින් අසන්න"):
@@ -1448,25 +1439,19 @@ def page_chat():
 def page_library():
     st.markdown("# 📚 දත්ත පුස්තකාලය")
     st.caption("චක්‍රලේඛ · විෂය නිර්දේශ · ගුරු මාර්ගෝපදේශ · නිවේදන · PDF · Sheets")
-
     c1, c2 = st.columns([3, 1])
     q = c1.text_input("🔍 සොයන්න", key="lib_search", placeholder="මාතෘකාව, අන්තර්ගතය හෝ ටැග්...")
-    cat = c2.selectbox(
-        "ප්‍රවර්ගය", ["all"] + list(CATEGORIES.keys()),
-        format_func=lambda x: "සියල්ල" if x == "all" else CATEGORIES[x], key="lib_cat"
-    )
+    cat = c2.selectbox("ප්‍රවර්ගය", ["all"] + list(CATEGORIES.keys()),
+                       format_func=lambda x: "සියල්ල" if x == "all" else CATEGORIES[x], key="lib_cat")
     cat_val = None if cat == "all" else cat
     total = db_count_documents(cat_val, q or None)
     limit = st.session_state.get("lib_limit", 30)
     docs = db_list_documents(cat_val, q or None, limit=limit, offset=0)
-
     st.markdown(f"**📄 {total} න් {len(docs)} පෙන්වමින්**")
     st.divider()
-
     if not docs:
         st.info("ලේඛන නොමැත.")
         return
-
     for d in docs:
         with st.container(border=True):
             c1, c2 = st.columns([5, 1])
@@ -1482,7 +1467,6 @@ def page_library():
             with c2:
                 if st.button("📄 කියවන්න", key=f"open_{d['id']}"):
                     doc_dialog(d["id"])
-
     if len(docs) < total:
         if st.button("තව බලන්න", key="lib_more"):
             st.session_state["lib_limit"] = limit + 30
@@ -1491,9 +1475,7 @@ def page_library():
 
 def run_ai_stream(prompt):
     body = {
-        "systemInstruction": {
-            "parts": [{"text": "ඔබ පිරිවෙන් අධ්‍යාපන ක්ෂේත්‍රයේ විශේෂඥ සහායකයෙකි. සිංහලෙන් පැහැදිලිව පිළිතුරු දෙන්න."}]
-        },
+        "systemInstruction": {"parts": [{"text": "ඔබ පිරිවෙන් අධ්‍යාපන ක්ෂේත්‍රයේ විශේෂඥ සහායකයෙකි. සිංහලෙන් පැහැදිලිව පිළිතුරු දෙන්න."}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 4096},
     }
@@ -1563,7 +1545,6 @@ def page_tools():
             "❓ ප්‍රශ්න 5ක් සාදන්න",
             "🌐 පරිවර්තනය කරන්න",
         ], key="tool_sel")
-
         if tool.startswith("📝") or tool.startswith("❓"):
             docs = db_list_documents(limit=300)
             if not docs:
@@ -1622,13 +1603,13 @@ def _admin_docs_tab():
     version = db_version()
     edit_id = st.session_state.get("edit_doc_id")
     doc = cached_document(edit_id, version) if edit_id else None
-
     st.markdown("### ✏️ ලේඛනයක් " + ("සංස්කරණය" if doc else "එකතු කරන්න"))
     with st.form("doc_form", clear_on_submit=False):
         title = st.text_input("මාතෘකාව *", value=doc["title"] if doc else "")
         c1, c2 = st.columns(2)
-        default_idx = list(CATEGORIES.keys()).index(doc["category"]) if doc and doc.get("category") in CATEGORIES else len(CATEGORIES) - 1
-        cat = c1.selectbox("ප්‍රවර්ගය", list(CATEGORIES.keys()), index=default_idx, format_func=lambda x: CATEGORIES[x])
+        cat = c1.selectbox("ප්‍රවර්ගය", list(CATEGORIES.keys()),
+                           index=list(CATEGORIES.keys()).index(doc["category"]) if doc and doc.get("category") in CATEGORIES else len(CATEGORIES) - 1,
+                           format_func=lambda x: CATEGORIES[x])
         doc_no = c2.text_input("චක්‍රලේඛ අංකය", value=doc.get("doc_no", "") if doc else "")
         c1, c2 = st.columns(2)
         date_val = c1.text_input("දිනය (YYYY-MM-DD)", value=(doc.get("date", "") if doc else ""))
@@ -1638,7 +1619,6 @@ def _admin_docs_tab():
         pdf_url = c1.text_input("PDF සබැඳිය", value=(doc.get("pdf_url", "") if doc else ""))
         source_url = c2.text_input("මූලාශ්‍ර වෙබ් අඩවිය", value=(doc.get("source_url", "") if doc else ""))
         submitted = st.form_submit_button("💾 සුරකින්න", type="primary")
-
     if submitted:
         if not title.strip() or not content.strip():
             st.error("මාතෘකාව සහ අන්තර්ගතය අවශ්‍යයි")
@@ -1659,7 +1639,6 @@ def _admin_docs_tab():
                 else:
                     st.info("මේ ලේඛනය දැනටමත් තිබේ (duplicate)")
             st.rerun()
-
     if edit_id:
         if st.button("✖️ සංස්කරණය අවලංගු කරන්න", key="cancel_edit"):
             st.session_state.pop("edit_doc_id", None)
@@ -1671,11 +1650,10 @@ def _admin_docs_tab():
     if not docs:
         st.info("ලේඛන නොමැත")
         return
-
     labels = [f"{d['id']} — {d['title'][:70]}" for d in docs]
-    idx = st.selectbox("ලේඛනය තෝරන්න", range(len(labels)), format_func=lambda i: labels[i], key="admin_doc_pick")
+    idx = st.selectbox("ලේඛනය තෝරන්න", range(len(labels)),
+                       format_func=lambda i: labels[i], key="admin_doc_pick")
     sel = docs[idx]
-
     c1, c2, c3 = st.columns(3)
     if c1.button("✏️ සංස්කරණය", key="admin_edit"):
         st.session_state["edit_doc_id"] = sel["id"]
@@ -1709,10 +1687,8 @@ def _admin_csv_tab():
             df = pd.read_csv(io.BytesIO(raw))
         st.success(f"✅ {len(df):,} පේළි, {len(df.columns)} තීරු")
         st.dataframe(df.head(10), use_container_width=True)
-        default_cat = st.selectbox(
-            "Default category", ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
-            format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x], key="csv_cat"
-        )
+        default_cat = st.selectbox("Default category", ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
+                                   format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x], key="csv_cat")
         preview = df_to_docs(df, "csv", "" if default_cat == "(රැඳෙන්න)" else default_cat)
         st.info(f"📋 ලේඛන **{len(preview)}**ක් හඳුනාගත්තා")
         if st.button("💾 ඇතුළත් කරන්න", type="primary", key="csv_import"):
@@ -1738,20 +1714,16 @@ def _admin_sheets_tab():
         label = c1.text_input("Label (optional)")
         mode = c2.selectbox("Mode", ["public", "private"])
         c1, c2 = st.columns(2)
-        default_cat = c1.selectbox(
-            "Default category", ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
-            format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x]
-        )
+        default_cat = c1.selectbox("Default category", ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
+                                   format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x])
         auto = c2.checkbox("Auto-sync (6 පැයට වරක්)", value=True)
         if st.form_submit_button("➕ Sync list එකට එකතු කරන්න", type="primary"):
             sid = extract_sheet_id(url)
             if not sid:
                 st.error("Sheet ID හමු නොවීය")
             else:
-                db_add_sheet_source(
-                    sid, label or sid[:12], mode,
-                    "" if default_cat == "(රැඳෙන්න)" else default_cat, auto
-                )
+                db_add_sheet_source(sid, label or sid[:12], mode,
+                                    "" if default_cat == "(රැඳෙන්න)" else default_cat, auto)
                 st.success("✅ එකතු විය")
                 st.rerun()
 
@@ -1796,14 +1768,11 @@ def _admin_sheets_tab():
         else:
             st.session_state["sheet_preview"] = sheets
             st.success(f"✅ Tabs {len(sheets)}ක්")
-
     if st.session_state.get("sheet_preview"):
         sheets = st.session_state["sheet_preview"]
-        default_cat = st.selectbox(
-            "Default category", ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
-            format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x],
-            key="sheet_prev_cat"
-        )
+        default_cat = st.selectbox("Default category", ["(රැඳෙන්න)"] + list(CATEGORIES.keys()),
+                                   format_func=lambda x: x if x == "(රැඳෙන්න)" else CATEGORIES[x],
+                                   key="sheet_prev_cat")
         if st.button(f"💾 හැම tab එකක්ම ගබඩා කරන්න ({len(sheets)})", type="primary", key="sheet_save_all"):
             total = 0
             for name, df in sheets.items():
@@ -1829,14 +1798,12 @@ def _admin_pdf_tab():
         st.session_state["pdf_extracted"] = {
             "name": file.name, "text": text, "pages": pages, "err": err,
         }
-
     ext = st.session_state.get("pdf_extracted")
     if not ext or ext["name"] != file.name:
         return
     if ext.get("err") and not ext.get("text"):
         st.error(f"❌ {ext['err']}")
         return
-
     text = ext.get("text") or ""
     st.success(f"✅ පිටු {ext.get('pages')} · අකුරු {len(text):,}")
     st.text_area("පෙරදසුන", text[:1500], height=160, disabled=True, key="pdf_prev")
@@ -1869,7 +1836,6 @@ def _admin_web_tab():
                 st.error(f"❌ {err}")
             else:
                 st.session_state["web_scraped"] = {"url": url.strip(), "title": title, "text": text}
-
     scraped = st.session_state.get("web_scraped")
     if scraped:
         st.success(f"✅ {scraped['title']} · අකුරු {len(scraped['text']):,}")
@@ -1889,23 +1855,24 @@ def _admin_web_tab():
 def _admin_backup_tab():
     st.markdown("### 💾 Backup / Restore")
     st.caption("⚠️ Streamlit Cloud හි filesystem ephemeral — restart වුණාම දත්ත නැති වේ. GitHub backup සකසන්න.")
-
     c1, c2 = st.columns(2)
     with c1:
         if st.button("🗜️ Local backup ෆයිල් සාදන්න", type="primary", key="make_backup"):
             try:
-                _checkpoint_wal()
+                conn = _db_conn()
+                try:
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except Exception:
+                    pass
                 with open(DB_PATH, "rb") as f:
                     st.session_state["db_backup_bytes"] = f.read()
                 st.success("✅ සූදානම්")
             except Exception as e:
                 st.error(f"❌ {e}")
         if st.session_state.get("db_backup_bytes"):
-            st.download_button(
-                "⬇️ DB බාගන්න", data=st.session_state["db_backup_bytes"],
-                file_name=f"pirivena_{datetime.now().strftime('%Y%m%d_%H%M')}.db",
-                mime="application/octet-stream", key="dl_db"
-            )
+            st.download_button("⬇️ DB බාගන්න", data=st.session_state["db_backup_bytes"],
+                               file_name=f"pirivena_{datetime.now().strftime('%Y%m%d_%H%M')}.db",
+                               mime="application/octet-stream", key="dl_db")
     with c2:
         st.markdown("**☁️ GitHub backup**")
         if github_enabled():
@@ -1927,7 +1894,7 @@ def _admin_backup_tab():
                 else:
                     st.warning("GitHub එකේ DB ෆයිල් එකක් හමු නොවීය")
         else:
-            st.info("Secrets හි `github_token`, `github_repo` දාන්න.")
+            st.info("Secrets හි `github_token`, `github_repo` දාන්න (optional).")
 
     st.divider()
     st.markdown("**📤 Local restore**")
@@ -1947,8 +1914,7 @@ def _admin_diag_tab():
     c1, c2, c3 = st.columns(3)
     c1.metric("ලේඛන", db_count())
     c2.metric("DB size", f"{size:.2f} MB")
-    c3.metric("Storage", "SQLite + Cache")
-
+    c3.metric("FTS", "✅" if FTS_ENABLED else "⚠️ LIKE")
     st.markdown(f"- Gemini key: {'✅' if GEMINI_API_KEY else '❌'}")
     st.markdown(f"- GitHub backup: {'✅' if github_enabled() else '❌'}")
     st.markdown(f"- Service Account: {'✅' if _service_account_info() else '❌'}")
@@ -1966,7 +1932,6 @@ def _admin_diag_tab():
                 st.success(f"✅ වැඩ කරයි — `{model}`")
             else:
                 st.error(f"❌ {err}")
-
     if st.button("🔎 Models ලැයිස්තුව", key="diag_models"):
         st.write(cached_models(GEMINI_API_KEY)[:30])
 
@@ -1975,7 +1940,6 @@ def page_admin():
     if not st.session_state.get("logged_in"):
         login_form()
         return
-
     st.markdown("# 🔐 ඇඩ්මින් පුවරුව")
     if st.button("🚪 ඉවත් වන්න", key="logout"):
         st.session_state.logged_in = False
@@ -2057,7 +2021,6 @@ def main():
         st.markdown("# 🪷 පිරිවෙන් AI")
         st.markdown("### දැනුම් පද්ධතිය")
         st.divider()
-
         page = st.radio(
             "මෙනුව",
             ["🤖 සහායකයා", "📚 පුස්තකාලය", "🧰 මෙවලම්", "🔐 ඇඩ්මින්"],
@@ -2065,7 +2028,6 @@ def main():
         )
         st.checkbox("🔊 හඬින් පිළිතුරු දෙන්න", value=True, key="voice_out")
         st.divider()
-
         try:
             stats = cached_stats(db_version())
             st.markdown("**📊 දත්ත**")
@@ -2075,7 +2037,6 @@ def main():
                     st.markdown(f"- {cat_label(cid)}: **{n}**")
         except Exception:
             pass
-
         if ADMIN_PASSWORD == "pirivena123":
             st.warning("⚠️ Default admin password — Secrets වලින් වෙනස් කරන්න")
         if st.session_state.get("logged_in"):
@@ -2100,4 +2061,3 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
