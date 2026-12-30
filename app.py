@@ -1,17 +1,17 @@
 """
-📚 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — v4.0 Complete
-Streamlit + SQLite(FTS5) + Gemini + Google Sheets + Local Fallback + Voice
+📚 පිරිවෙන් AI දැනුම් පද්ධතිය සහ සහායකයා — v5.0 Ultimate
+Streamlit + SQLite(FTS5) + Original PDF BLOB + Live Search + Gemini Analysis
 ════════════════════════════════════════════════════════════════════
-✅ මුල් PDF ගොනුව BLOB ලෙස සුරැකීම + Download කිරීම
-✅ Gemini නැති විට / Fail වූ විට Local RAG Fallback
-✅ Google Sheets (Public XLSX / Published CSV / Private Service Account + Auto-sync)
+✅ මුල් PDF ගොනුව BLOB ලෙස සුරැකීම + ඇප් එකෙන් කියවීම + Download
+✅ අකුරක් ගැහුවම (Single-char) අදාළ හැම මූලාශ්‍රයක්ම ක්ෂණිකව පෙන්වීම
+✅ Instant Live Search (Client-side + Server-side)
+✅ Gemini විශ්ලේෂණය (සාරාංශ, ප්‍රශ්න, Q&A) + Local Fallback
+✅ Google Sheets Auto-Sync + Public/Private + CSV fallback
 ✅ දත්ත CSV / JSON / SQLite DB Export
-✅ Voice Input (Gemini / Google SR) + Voice Output (gTTS සිංහල)
-✅ FTS5 BM25 fast search + Duplicate detection
-✅ GitHub Auto-Backup / Restore
-✅ Tools (ගණකය, දින, සංඛ්‍යාලේඛන, පෙළ, AI මෙවලම්)
+✅ Voice In/Out + Tools + GitHub Auto-Backup
 """
 import streamlit as st
+import streamlit.components.v1 as components
 import sqlite3
 import json
 import re
@@ -63,6 +63,7 @@ except Exception:
 # ═══════════════════════════════════════════════
 DB_PATH = os.environ.get("PIRIVENA_DB_PATH", "pirivena.db")
 FTS_ENABLED = True
+MAX_PDF_PREVIEW_BYTES = 15 * 1024 * 1024  # 15MB preview limit
 
 CATEGORIES = {
     "circular": "📜 චක්‍රලේඛ",
@@ -73,13 +74,13 @@ CATEGORIES = {
     "other":    "📦 වෙනත්",
 }
 
-UA = {"User-Agent": "Mozilla/5.0 (compatible; PirivenaAI/4.0)"}
+UA = {"User-Agent": "Mozilla/5.0 (compatible; PirivenaAI/5.0)"}
 
 SYSTEM_PROMPT = """ඔබ "පිරිවෙන් AI දැනුම් සහායකයා" — ශ්‍රී ලංකාවේ පිරිවෙන් අධ්‍යාපන පද්ධතිය පිළිබඳ විශේෂඥ AI සහායකයෙකි.
 
 පිළිතුරු සපයන ක්‍රමය:
 1. පළමුව "අදාළ ලේඛන" කොටසේ ඇති අභ්‍යන්තර දැනුම් මූලාශ්‍ර පරීක්ෂා කරන්න. අදාළ තොරතුරු එහි ඇත්නම් එය පදනම් කරගෙන පිළිතුරු දෙන්න. එවිට අදාළ මූලාශ්‍ර අංකය [1], [2] ලෙස යෙදන්න.
-2. අභ්‍යන්තර මූලාශ්‍රවල නොමැති හෝ නවතම තොරතුරු අවශ්‍ය නම් Google Search භාවිත කරන්න. වෙබ් අඩවියෙන් ලබාගත් තොරතුරු සඳහා අදාළ URL එක සඳහන් කරන්න.
+2. අභ්‍යන්තර මූලාශ්‍රවල නොමැති හෝ නවතම තොරතුරු අවශ්‍ය නම් Google Search භාවිත කරන්න. වෙබ් අඩවියෙන් ලබාගත් තොරතුරු සඳහා අදාළ URL එක සහන් කරන්න.
 3. "පුස්තකාලයේ ඇති ලේඛන (මාතෘකා පමණි)" ලැයිස්තුවේ ලේඛනයක් ගැන අහන්නේ නම්, එහි අන්තර්ගතය "අදාළ ලේඛන" කොටසේ නැත්නම් "එම ලේඛනයේ පෙළ මෙහි නොමැත" කියා පැහැදිලිව කියන්න. අනුමාන නොකරන්න.
 4. පිළිතුර අවසානයේ "📚 මූලාශ්‍ර" කොටසක් දාන්න — අභ්‍යන්තර: [1] මාතෘකාව · වෙබ්: URL.
 5. ගණනය කිරීම් පියවරෙන් පියවර පෙන්වන්න.
@@ -94,7 +95,7 @@ WELCOME = {
         "📚 අභ්‍යන්තර දැනුම් ගබඩාව (චක්‍රලේඛ, විෂය නිර්දේශ, PDF, Google Sheets) සහ "
         "🌐 නිල වෙබ් අඩවි සසඳා සිංහලෙන් නිවැරදි පිළිතුරු දෙනවා. සෑම පිළිතුරකටම මූලාශ්‍ර සහිතයි.\n\n"
         "⚡ Gemini නොමැති වුවද Local Search මඟින් දැනුම් ගබඩාවෙන් තොරතුරු ලබා දෙයි.\n"
-        "🎤 හඬින් අසන්නත් පුළුවන් — පහළ 'හඬින් අසන්න' විවෘත කරන්න.\n"
+        "📚 'ලේඛන පුස්තකාලය' පිටුවෙන් මුල් PDF බලන්න / බාගන්න පුළුවන්.\n"
         "ප්‍රශ්නයක් අහන්න 👇"
     ),
 }
@@ -316,13 +317,13 @@ def db_save_document(doc, doc_id=None, skip_duplicates=True):
     if doc_id is None and skip_duplicates:
         row = conn.execute("SELECT id FROM documents WHERE content_hash=? LIMIT 1", (h,)).fetchone()
         if row:
-            # Existing duplicate — attach pdf_blob if provided and missing
             if pdf_blob:
                 conn.execute(
                     "UPDATE documents SET pdf_blob=COALESCE(pdf_blob, ?), pdf_filename=CASE WHEN pdf_filename='' THEN ? ELSE pdf_filename END WHERE id=?",
                     (pdf_blob, pdf_filename, row["id"]),
                 )
                 conn.commit()
+                bump_version()
             return row["id"], False
     if doc_id:
         if pdf_blob is not None:
@@ -359,6 +360,16 @@ def db_save_document(doc, doc_id=None, skip_duplicates=True):
     new_id = cur.lastrowid
     bump_version()
     return new_id, True
+
+
+def db_attach_pdf(doc_id, pdf_bytes, filename):
+    conn = _db_conn()
+    conn.execute(
+        "UPDATE documents SET pdf_blob=?, pdf_filename=?, updated_at=? WHERE id=?",
+        (pdf_bytes, filename or f"doc_{doc_id}.pdf", datetime.now().isoformat(), doc_id),
+    )
+    conn.commit()
+    bump_version()
 
 
 def db_bulk_insert(docs, skip_duplicates=True):
@@ -440,7 +451,7 @@ def cached_pdf_blob(doc_id, version):
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def cached_catalog(version, limit=400):
+def cached_catalog(version, limit=600):
     rows = _db_conn().execute(
         "SELECT id, title, category, date FROM documents ORDER BY created_at DESC LIMIT ?", (limit,)
     ).fetchall()
@@ -448,7 +459,7 @@ def cached_catalog(version, limit=400):
 
 
 # ═══════════════════════════════════════════════
-# RETRIEVAL (FTS5 + Keyword)
+# RETRIEVAL (Supports single-char search!)
 # ═══════════════════════════════════════════════
 STOPWORDS = {
     "මොකද", "මොනවද", "කොහොමද", "කීයද", "කවුද", "කොහෙද", "කවදද", "ගැන",
@@ -461,17 +472,32 @@ STOPWORDS = {
 
 
 def tokenize(text):
-    words = re.findall(r"[\u0D80-\u0DFF\u200D]{2,}|[A-Za-z0-9]{2,}", (text or "").lower())
+    words = re.findall(r"[\u0D80-\u0DFF\u200D]+|[A-Za-z0-9]+", (text or "").lower())
     return [w for w in dict.fromkeys(words) if w not in STOPWORDS][:15]
 
 
-def db_search_ids(query, limit=20):
-    terms = tokenize(query)
-    if not terms:
+def db_search_ids(query, limit=50):
+    q = (query or "").strip()
+    if not q:
         return []
     conn = _db_conn()
-    if FTS_ENABLED:
-        fts_q = " OR ".join(f'"{t}"*' if " " in t else f"{t}*" for t in terms)
+    # ✅ Single or very short query (1-2 chars) → LIKE search across all fields
+    if len(q) <= 2:
+        like = f"%{q.lower()}%"
+        rows = conn.execute(
+            """SELECT id,
+                      CASE WHEN LOWER(title) LIKE ? THEN 0 ELSE 1 END AS rank
+               FROM documents
+               WHERE LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(tags) LIKE ?
+                  OR LOWER(doc_no) LIKE ? OR LOWER(pdf_filename) LIKE ?
+               ORDER BY rank, created_at DESC LIMIT ?""",
+            (like, like, like, like, like, like, limit),
+        ).fetchall()
+        return [(r["id"], r["rank"]) for r in rows]
+
+    terms = tokenize(q)
+    if FTS_ENABLED and terms:
+        fts_q = " OR ".join(f'"{t}"*' if len(t) > 2 else f"{t}*" for t in terms)
         try:
             rows = conn.execute(
                 """SELECT rowid AS id, bm25(documents_fts, 8.0, 2.0, 5.0) AS rank
@@ -481,16 +507,21 @@ def db_search_ids(query, limit=20):
             if rows:
                 return [(r["id"], r["rank"]) for r in rows]
         except sqlite3.OperationalError:
-            # fallback to LIKE if FTS syntax fails on punctuation
             pass
-    conds, params = [], []
-    for t in terms:
-        like = f"%{t}%"
-        conds.append("(title LIKE ? OR content LIKE ? OR tags LIKE ?)")
-        params += [like, like, like]
+
+    # LIKE fallback (guaranteed to find substrings even for Sinhala combos)
+    like = f"%{q.lower()}%"
+    conds, params = ["(LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(tags) LIKE ? OR LOWER(doc_no) LIKE ?)"]
+    params += [like, like, like, like]
+    for t in terms[:8]:
+        lt = f"%{t}%"
+        conds.append("(LOWER(title) LIKE ? OR LOWER(content) LIKE ? OR LOWER(tags) LIKE ?)")
+        params += [lt, lt, lt]
     rows = conn.execute(
-        f"SELECT id, 0.0 AS rank FROM documents WHERE {' OR '.join(conds)} ORDER BY created_at DESC LIMIT ?",
-        params + [limit],
+        f"""SELECT id, CASE WHEN LOWER(title) LIKE ? THEN -5.0 ELSE 0.0 END AS rank
+            FROM documents WHERE {' OR '.join(conds)}
+            ORDER BY rank, created_at DESC LIMIT ?""",
+        [like] + params + [limit],
     ).fetchall()
     return [(r["id"], r["rank"]) for r in rows]
 
@@ -536,7 +567,7 @@ def db_recent_documents(k=8, category=None):
 
 
 def search_documents(query, k=8, category=None):
-    results = db_search_ids(query, limit=max(k * 4, 24))
+    results = db_search_ids(query, limit=max(k * 5, 40))
     if not results:
         return db_recent_documents(k, category)
     ids = [i for i, _ in results]
@@ -633,7 +664,7 @@ def build_context(query, docs):
 
 
 # ═══════════════════════════════════════════════
-# LOCAL FALLBACK ANSWER ENGINE (No Gemini needed)
+# LOCAL FALLBACK ANSWER ENGINE
 # ═══════════════════════════════════════════════
 def extract_relevant_snippets(text, terms, max_len=900):
     if not text:
@@ -661,7 +692,6 @@ def extract_relevant_snippets(text, terms, max_len=900):
 
 
 def local_answer(query, docs):
-    """Gemini නොමැති විට FTS/Keyword මඟින් සකසන පිළිතුර."""
     terms = tokenize(query)
     stats = cached_stats(db_version())
     lines = ["⚡ **Local Search Mode** (Gemini නොමැත / සම්බන්ධ විය නොහැක) — දැනුම් ගබඩාවෙන් සෘජුව සොයාගත් තොරතුරු:\n"]
@@ -689,15 +719,13 @@ def local_answer(query, docs):
         snippet = extract_relevant_snippets(d.get("content") or "", terms, max_len=750)
         if snippet:
             lines.append(f"> {snippet}")
-        # Sheet / Web link reference
         if d.get("source_url"):
             lines.append(f"🔗 මූලාශ්‍රය: {d['source_url']}")
         lines.append("")
 
     lines.append("---")
     lines.append(
-        "💡 *සම්පූර්ණ පිළිතුරු සහ විශ්ලේෂණ සඳහා Gemini API key එක Streamlit Secrets හි `gemini_api_key` ලෙස සකසන්න. "
-        "එතෙක් මෙම Local Search මඟින් දැනුම් ගබඩාවේ දත්ත සෘජුවම ලබාගත හැක.*"
+        "💡 *සම්පූර්ණ පිළිතුරු සහ විශ්ලේෂණ සඳහා Gemini API key එක Streamlit Secrets හි `gemini_api_key` ලෙස සකසන්න.*"
     )
     return "\n\n".join(lines)
 
@@ -854,13 +882,47 @@ def stream_answer(query, docs, api_key, use_web, acc):
     except Exception as e:
         if yielded:
             return
-        # ✅ Automatic Local Fallback if Gemini fails
         yield f"⚠️ *Gemini සම්බන්ධතා දෝෂය ({e}) — Local Search වෙත මාරු විය.*\n\n"
         yield local_answer(query, docs)
         return
 
     if not yielded:
         yield local_answer(query, docs)
+
+
+def gemini_analyze_text(title, content, mode="summary", extra_question=""):
+    """Gemini විශ්ලේෂණය සඳහා helper."""
+    if not GEMINI_API_KEY:
+        # Local fallback analysis
+        text = content or ""
+        paras = [p.strip() for p in text.split("\n") if p.strip()]
+        return (
+            f"⚡ **Local Analysis (Gemini නොමැත)**\n\n"
+            f"**මාතෘකාව:** {title}\n"
+            f"**අකුරු ගණන:** {len(text):,}\n"
+            f"**පේළි/ඡේද:** {len(paras)}\n\n"
+            f"**ආරම්භක කොටස:**\n> {text[:1200].strip()}"
+        )
+    prompts = {
+        "summary": f"පහත ලේඛනය සිංහලෙන් කෙටියෙන් සාරාංශ කරන්න. වැදගත් කරුණු බුලට් ලෙස දෙන්න.\n\nමාතෘකාව: {title}\n\n{content[:14000]}",
+        "keypoints": f"පහත ලේඛනයේ ප්‍රධාන කරුණු සහ නිගමන සිංහලෙන් බුලට් ලෙස ලබා දෙන්න.\n\nමාතෘකාව: {title}\n\n{content[:14000]}",
+        "questions": f"පහත ලේඛනයෙන් බහුවරණ ප්‍රශ්න 5ක් සාදන්න. එක් එක් ප්‍රශ්නයට විකල්ප 4ක් සහ නිවැරදි පිළිතුර දෙන්න.\n\nමාතෘකාව: {title}\n\n{content[:14000]}",
+        "custom": f"පහත ලේඛනය පදනම් කරගෙන මෙම ප්‍රශ්නයට සිංහලෙන් පිළිතුරු දෙන්න: {extra_question}\n\nමාතෘකාව: {title}\n\n{content[:14000]}",
+    }
+    prompt = prompts.get(mode, prompts["summary"])
+    body = {
+        "systemInstruction": {"parts": [{"text": "ඔබ පිරිවෙන් අධ්‍යාපන ලේඛන විශ්ලේෂණය කරන විශේෂඥයෙකි. සිංහලෙන් පැහැදිලිව පිළිතුරු දෙන්න."}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 4096},
+    }
+    try:
+        out = []
+        for kind, payload in stream_gemini(body, GEMINI_API_KEY):
+            if kind == "text":
+                out.append(payload)
+        return "".join(out).strip() or "⚠️ පිළිතුරක් ලැබුණේ නැත."
+    except Exception as e:
+        return f"⚠️ Gemini විශ්ලේෂණ දෝෂය: {e}\n\n**Local fallback:**\n{content[:1000]}"
 
 
 def gemini_ping(api_key):
@@ -963,7 +1025,7 @@ def transcribe_audio(audio_bytes, api_key):
 
 
 # ═══════════════════════════════════════════════
-# GOOGLE SHEETS (Improved robustness)
+# GOOGLE SHEETS
 # ═══════════════════════════════════════════════
 def extract_sheet_id(text):
     t = (text or "").strip()
@@ -979,7 +1041,6 @@ def extract_sheet_id(text):
 
 
 def fetch_public_sheet(sheet_id):
-    """Public sheet — XLSX multi-tab; fallback gviz CSV single tab."""
     try:
         url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx"
         r = requests.get(url, headers=UA, timeout=120, allow_redirects=True)
@@ -996,7 +1057,7 @@ def fetch_public_sheet(sheet_id):
     except Exception as e:
         err_xlsx = str(e)
 
-    # Fallback: gviz CSV (first visible sheet)
+    # Fallback: gviz CSV
     try:
         csv_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv"
         r2 = requests.get(csv_url, headers=UA, timeout=60)
@@ -1010,8 +1071,7 @@ def fetch_public_sheet(sheet_id):
 
     return None, (
         f"Sheet එක public නෑ හෝ කියවිය නොහැක ({err_xlsx}). "
-        "Google Sheet → Share → Anyone with the link → Viewer ලෙස share කරන්න, "
-        "නැත්නම් Private Service Account mode පාවිච්චි කරන්න."
+        "Google Sheet → Share → Anyone with the link → Viewer ලෙස share කරන්න."
     )
 
 
@@ -1023,7 +1083,7 @@ def fetch_private_sheet(sheet_id):
         return None, "google-api-python-client / google-auth install කරන්න"
     sa = _service_account_info()
     if not sa:
-        return None, "Secrets හි `google_service_account` නෑ (service account JSON එක දාන්න)"
+        return None, "Secrets හි `google_service_account` නෑ"
     try:
         creds = service_account.Credentials.from_service_account_info(
             sa, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"]
@@ -1409,9 +1469,8 @@ def extract_pdf_text(file):
         except Exception as e:
             err = (err + " · " if err else "") + f"OCR: {e}"
     if len(text.strip()) < 40:
-        # Even if text extraction fails (scanned PDF), still return raw bytes marker so original PDF can be saved
-        return f"[PDF ගොනුව: {file.name} — පෙළ උපුටා ගැනීමට OCR අවශ්‍ය විය]", pages, None
-    return text.strip(), pages, None
+        return f"[PDF ගොනුව: {file.name} — පෙළ උපුටා ගැනීමට OCR අවශ්‍ය විය]", pages, err
+    return text.strip(), pages, err
 
 
 def scrape_url(url):
@@ -1436,10 +1495,20 @@ def scrape_url(url):
 
 
 # ═══════════════════════════════════════════════
-# UI HELPERS
+# UI HELPERS (PDF Preview + Download + Analysis)
 # ═══════════════════════════════════════════════
 def cat_label(cid):
     return CATEGORIES.get(cid, cid or "other")
+
+
+def render_pdf_preview(pdf_bytes, height=520):
+    b64 = base64.b64encode(pdf_bytes).decode("ascii")
+    html = f"""
+    <iframe src="data:application/pdf;base64,{b64}"
+            style="width:100%;height:{height}px;border:1px solid #EFE3C9;border-radius:8px;"
+            title="PDF Preview"></iframe>
+    """
+    components.html(html, height=height + 10, scrolling=False)
 
 
 def _doc_dialog_body(doc_id):
@@ -1459,24 +1528,33 @@ def _doc_dialog_body(doc_id):
     st.caption(" · ".join(meta))
     st.markdown("---")
 
-    # ✅ Original PDF download if stored
+    # PDF section: preview + download
     if doc.get("has_pdf_blob"):
         blob, fname = cached_pdf_blob(doc_id, version)
         if blob:
             st.download_button(
-                f"⬇️ මුල් PDF ගොනුව බාගන්න ({fname})",
+                f"⬇️ මුල් PDF ගොනුව බාගන්න ({fname}) — {len(blob):,} bytes",
                 data=blob,
                 file_name=fname,
                 mime="application/pdf",
                 key=f"dl_blob_{doc_id}",
                 type="primary",
+                use_container_width=True,
             )
+            if len(blob) <= MAX_PDF_PREVIEW_BYTES:
+                with st.expander("👁️ PDF ගොනුව ඇප් එක තුළ කියවන්න", expanded=False):
+                    render_pdf_preview(blob, height=520)
+            else:
+                st.info(f"PDF එක {len(blob)/1024/1024:.1f}MB — කෙලින්ම බාගන්න.")
     elif doc.get("pdf_url"):
-        st.link_button("📕 PDF සබැඳිය open කරන්න", doc["pdf_url"])
+        st.link_button("📕 බාහිර PDF සබැඳිය open කරන්න", doc["pdf_url"])
 
+    # Content
     content = doc.get("content") or ""
     st.markdown(content[:20000] + ("\n\n… (තව ඇත)" if len(content) > 20000 else ""))
     st.markdown("---")
+
+    # Download buttons
     c1, c2, c3 = st.columns(3)
     md = f"# {doc['title']}\n\n{doc.get('date','')}\n\n{content}"
     c1.download_button(
@@ -1486,16 +1564,48 @@ def _doc_dialog_body(doc_id):
         mime="text/markdown",
         key=f"dl_doc_{doc['id']}",
     )
+    c2.download_button(
+        "⬇️ .txt බාගන්න",
+        data=content.encode("utf-8"),
+        file_name=f"doc_{doc['id']}.txt",
+        mime="text/plain",
+        key=f"dl_txt_{doc['id']}",
+    )
     if doc.get("source_url"):
-        c2.link_button("🔗 මූලාශ්‍රය", doc["source_url"])
-    if c3.button("💬 මේ ගැන අහන්න", key=f"ask_doc_{doc['id']}"):
+        c3.link_button("🔗 මූලාශ්‍රය", doc["source_url"])
+
+    # ✅ Gemini Analysis section inside modal
+    st.markdown("### 🤖 Gemini විශ්ලේෂණය")
+    mode = st.selectbox(
+        "විශ්ලේෂණ වර්ගය",
+        ["summary", "keypoints", "questions", "custom"],
+        format_func=lambda m: {
+            "summary": "📝 සාරාංශය",
+            "keypoints": "🔑 ප්‍රධාන කරුණු",
+            "questions": "❓ විභාග ප්‍රශ්න 5ක්",
+            "custom": "💬 මගේ ප්‍රශ්නය",
+        }[m],
+        key=f"an_mode_{doc_id}",
+    )
+    extra_q = ""
+    if mode == "custom":
+        extra_q = st.text_input("ඔයාගේ ප්‍රශ්නය", key=f"an_q_{doc_id}")
+    if st.button("▶️ විශ්ලේෂණය කරන්න", key=f"an_run_{doc_id}", type="primary"):
+        if mode == "custom" and not extra_q.strip():
+            st.warning("ප්‍රශ්නයක් ලියන්න")
+        else:
+            with st.spinner("Gemini විශ්ලේෂණය කරමින්..."):
+                result = gemini_analyze_text(doc["title"], content, mode, extra_q)
+            st.markdown(result)
+
+    if st.button("💬 මේ ගැන Chat එකේ අහන්න", key=f"ask_doc_{doc_id}"):
         st.session_state["pending_prompt"] = f"“{doc['title']}” ගැන විස්තර කරන්න"
-        st.session_state["_goto_page"] = "🤖 සහායකයා"
+        st.session_state["_goto_page"] = "🤖 සහයෝගී AI"
         st.rerun()
 
 
 if hasattr(st, "dialog"):
-    @st.dialog("📄 ලේඛනය")
+    @st.dialog("📄 ලේඛනය", width="large")
     def doc_dialog(doc_id):
         _doc_dialog_body(doc_id)
 else:
@@ -1505,18 +1615,29 @@ else:
 
 def render_sources(docs, web_sources, prefix=""):
     if docs:
-        with st.expander(f"📚 අභ්‍යන්තර මූලාශ්‍ර ({len(docs)})"):
+        with st.expander(f"📚 අභ්‍යන්තර මූලාශ්‍ර ({len(docs)})", expanded=True):
             for i, d in enumerate(docs, 1):
                 line = f"**[{i}] {d.get('title','')}** · `{cat_label(d.get('category'))}`"
                 if d.get("doc_no"):
                     line += f" · අංකය: {d['doc_no']}"
                 if d.get("has_pdf_blob"):
-                    line += " · 📕 PDF"
+                    line += " · 📕 මුල් PDF ඇත"
                 st.markdown(line)
-                if st.button("📄 බලන්න / PDF බාගන්න", key=f"src_{prefix}_{i}_{d.get('id')}"):
+                c1, c2 = st.columns([1, 1])
+                if c1.button("📄 බලන්න / PDF", key=f"src_{prefix}_{i}_{d.get('id')}"):
                     doc_dialog(d.get("id"))
+                if d.get("has_pdf_blob"):
+                    blob, fname = cached_pdf_blob(d.get("id"), db_version())
+                    if blob:
+                        c2.download_button(
+                            f"⬇️ {fname[:18]}",
+                            data=blob,
+                            file_name=fname,
+                            mime="application/pdf",
+                            key=f"srcdl_{prefix}_{i}_{d.get('id')}",
+                        )
     if web_sources:
-        with st.expander(f"🌐 වෙබ් මූලාශ්‍ර ({len(web_sources)})"):
+        with st.expander(f"🌐 වෙබ් මූලාශ්‍ර ({len(web_sources)})", expanded=False):
             for s in web_sources:
                 st.markdown(f"- [{s.get('title') or s.get('uri')}]({s.get('uri')})")
 
@@ -1549,6 +1670,62 @@ def safe_eval(expr):
 
 
 # ═══════════════════════════════════════════════
+# LIVE SEARCH COMPONENT (Single-char instant)
+# ═══════════════════════════════════════════════
+def render_live_search_widget():
+    catalog = cached_catalog(db_version(), 800)
+    # Prepare compact catalog for client-side instant filtering
+    items = []
+    for c in catalog:
+        items.append({
+            "id": c["id"],
+            "t": c["title"] or "",
+            "c": CATEGORIES.get(c.get("category"), c.get("category") or ""),
+            "d": c.get("date") or "",
+        })
+    payload = json.dumps(items, ensure_ascii=False)
+    html = f"""
+    <div style="font-family:'Noto Sans Sinhala',sans-serif;">
+      <input id="ls-input" placeholder="🔍 අකුරක් ගහන්න — අදාළ සියලු මූලාශ්‍ර ක්ෂණිකව පෙන්වයි..."
+        style="width:100%;padding:10px 14px;border-radius:10px;border:1px solid #EFE3C9;
+               background:#fff;font-size:14px;color:#3F0A0A;" />
+      <div id="ls-info" style="margin:8px 0;font-size:12px;color:#7A1C1C;"></div>
+      <div id="ls-results" style="max-height:340px;overflow-y:auto;"></div>
+    </div>
+    <script>
+      const DATA = {payload};
+      const inp = document.getElementById('ls-input');
+      const res = document.getElementById('ls-results');
+      const info = document.getElementById('ls-info');
+      function render(q) {{
+        q = (q || '').trim().toLowerCase();
+        res.innerHTML = '';
+        if (!q) {{ info.textContent = 'මුළු මූලාශ්‍ර ' + DATA.length + 'ක් ඇත. සෙවීමට අකුරක් ගහන්න.'; return; }}
+        const hits = DATA.filter(x =>
+          (x.t || '').toLowerCase().includes(q) || (x.c || '').toLowerCase().includes(q)
+        ).slice(0, 80);
+        info.textContent = '🔎 "' + q + '" ට ගැලපෙන මූලාශ්‍ර ' + hits.length + 'ක්';
+        if (!hits.length) {{
+          res.innerHTML = '<div style="padding:12px;color:#7A1C1C;font-size:13px;">ගැලපෙන මූලාශ්‍ර නැත.</div>';
+          return;
+        }}
+        res.innerHTML = hits.map(h => `
+          <div style="padding:8px 10px;border-bottom:1px solid #F8F1E2;display:flex;justify-content:space-between;gap:10px;">
+            <div>
+              <div style="font-weight:600;font-size:14px;color:#3F0A0A;">${{h.t}}</div>
+              <div style="font-size:11px;color:#7A1C1C;">${{h.c}} ${{h.d ? '· ' + h.d : ''}}</div>
+            </div>
+            <a href="#/library?doc=${{h.id}}" style="font-size:12px;color:#A8861B;align-self:center;text-decoration:underline;">බලන්න →</a>
+          </div>`).join('');
+      }}
+      inp.addEventListener('input', e => render(e.target.value));
+      render('');
+    </script>
+    """
+    components.html(html, height=430, scrolling=False)
+
+
+# ═══════════════════════════════════════════════
 # PAGES
 # ═══════════════════════════════════════════════
 def handle_prompt(prompt, use_web, deep):
@@ -1563,7 +1740,6 @@ def handle_prompt(prompt, use_web, deep):
         docs = search_documents(prompt, k=k)
         acc = GroundingAccumulator()
         if not GEMINI_API_KEY:
-            # ✅ No Gemini key → Local Search Mode
             answer = st.write_stream(local_answer_stream(prompt, docs))
         else:
             answer = st.write_stream(stream_answer(prompt, docs, GEMINI_API_KEY, use_web, acc))
@@ -1676,11 +1852,20 @@ def page_chat():
 
 
 def page_library():
-    st.markdown("# 📚 දත්ත පුස්තකාලය")
+    st.markdown("# 📚 පිරිවෙන් ලේඛන පුස්තකාලය")
     st.caption("චක්‍රලේඛ · විෂය නිර්දේශ · ගුරු මාර්ගෝපදේශ · නිවේදන · PDF · Google Sheets")
 
+    # ⚡ Instant Live Search widget (single-char keystroke)
+    with st.expander("⚡ ක්ෂණික සෙවීම (අකුරක් ගැහුවම අදාළ හැම මූලාශ්‍රයක්ම)", expanded=True):
+        render_live_search_widget()
+
+    # Server-side full search
     c1, c2 = st.columns([3, 1])
-    q = c1.text_input("🔍 සොයන්න", key="lib_search", placeholder="මාතෘකාව, අන්තර්ගතය හෝ ටැග්...")
+    q = c1.text_input(
+        "🔍 සම්පූර්ණ සෙවීම (අකුරක් වුණත් ගහලා Enter)",
+        key="lib_search",
+        placeholder="මාතෘකාව, අන්තර්ගතය, අංකය හෝ ටැග්...",
+    )
     cat = c2.selectbox(
         "ප්‍රවර්ගය",
         ["all"] + list(CATEGORIES.keys()),
@@ -1689,7 +1874,7 @@ def page_library():
     )
     cat_val = None if cat == "all" else cat
 
-    # Export buttons
+    # Export options
     with st.expander("📥 දත්ත බාගන්න (Export)"):
         ec1, ec2, ec3 = st.columns(3)
         csv_bytes = export_documents_csv(cat_val, q or None)
@@ -1721,14 +1906,14 @@ def page_library():
     total = db_count_documents(cat_val, q or None)
     limit = st.session_state.get("lib_limit", 30)
     docs = db_list_documents(cat_val, q or None, limit=limit, offset=0)
-    st.markdown(f"**📄 {total} න් {len(docs)} පෙන්වමින්**")
+    st.markdown(f"**📄 මුළු {total} න් {len(docs)} පෙන්වමින්**")
     st.divider()
     if not docs:
         st.info("ලේඛන නොමැත.")
         return
     for d in docs:
         with st.container(border=True):
-            c1, c2 = st.columns([5, 1])
+            c1, c2, c3 = st.columns([4, 1, 1])
             with c1:
                 st.markdown(f"**{d['title']}**")
                 meta = [cat_label(d.get("category"))]
@@ -1743,17 +1928,19 @@ def page_library():
                     meta.append("🔗 PDF ලින්ක්")
                 st.caption(" · ".join(meta))
             with c2:
-                if st.button("📄 කියවන්න", key=f"open_{d['id']}"):
+                if st.button("📄 කියවන්න", key=f"open_{d['id']}", use_container_width=True):
                     doc_dialog(d["id"])
+            with c3:
                 if d.get("has_pdf_blob"):
                     blob, fname = cached_pdf_blob(d["id"], db_version())
                     if blob:
                         st.download_button(
-                            "⬇️ PDF",
+                            "⬇️ මුල් PDF",
                             data=blob,
                             file_name=fname,
                             mime="application/pdf",
                             key=f"lib_pdf_{d['id']}",
+                            use_container_width=True,
                         )
     if len(docs) < total:
         if st.button("තව බලන්න", key="lib_more"):
@@ -1830,14 +2017,14 @@ def page_tools():
     with tabs[4]:
         st.markdown("### 🤖 AI මෙවලම්")
         if not GEMINI_API_KEY:
-            st.warning("Gemini API key අවශ්‍යයි")
-            return
+            st.warning("Gemini API key අවශ්‍යයි (නැත්නම් Local fallback ක්‍රියාත්මකයි)")
         tool = st.selectbox("මෙවලම", [
             "📝 ලේඛනයක් සාරාංශ කරන්න",
+            "🔑 ප්‍රධාන කරුණු",
             "❓ ප්‍රශ්න 5ක් සාදන්න",
             "🌐 පරිවර්තනය කරන්න",
         ], key="tool_sel")
-        if tool.startswith("📝") or tool.startswith("❓"):
+        if tool.startswith("📝") or tool.startswith("🔑") or tool.startswith("❓"):
             docs = db_list_documents(limit=300)
             if not docs:
                 st.info("ලේඛන නොමැත")
@@ -1849,13 +2036,11 @@ def page_tools():
                 if not doc:
                     st.error("ලේඛනය හමු නොවීය")
                     return
-                content = (doc.get("content") or "")[:12000]
-                if tool.startswith("📝"):
-                    prompt = f"පහත ලේඛනය සිංහලෙන් කෙටියෙන් සාරාංශ කරන්න. වැදගත් කරුණු බුලට් ලෙස දෙන්න.\n\nමාතෘකාව: {doc['title']}\n\n{content}"
-                else:
-                    prompt = f"පහත ලේඛනයෙන් බහුවරණ ප්‍රශ්න 5ක් සාදන්න. එක් එක් ප්‍රශ්නයට විකල්ප 4ක් සහ නිවැරදි පිළිතුර දෙන්න.\n\nමාතෘකාව: {doc['title']}\n\n{content}"
+                mode = "summary" if tool.startswith("📝") else ("keypoints" if tool.startswith("🔑") else "questions")
                 with st.chat_message("assistant", avatar="🪷"):
-                    ans = st.write_stream(run_ai_stream(prompt))
+                    with st.spinner("විශ්ලේෂණය කරමින්..."):
+                        ans = gemini_analyze_text(doc["title"], doc.get("content") or "", mode)
+                    st.markdown(ans)
                     if st.session_state.get("voice_out", True):
                         audio = tts_audio(ans or "")
                         if audio:
@@ -1940,7 +2125,7 @@ def _admin_docs_tab():
             st.rerun()
 
     st.divider()
-    st.markdown("### 📋 ලේඛන ලැයිස්තුව")
+    st.markdown("### 📎 පවතින ලේඛනයකට මුල් PDF එකක් අමුණන්න")
     docs = db_list_documents(limit=300)
     if not docs:
         st.info("ලේඛන නොමැත")
@@ -1958,13 +2143,21 @@ def _admin_docs_tab():
     if c1.button("✏️ සංස්කරණය", key="admin_edit"):
         st.session_state["edit_doc_id"] = sel["id"]
         st.rerun()
-    if c2.button("📄 බලන්න", key="admin_view"):
+    if c2.button("📄 බලන්න / PDF", key="admin_view"):
         doc_dialog(sel["id"])
     confirm = c3.checkbox("🗑 තහවුරු", key="admin_del_confirm")
     if c3.button("🗑 මකන්න", disabled=not confirm, key="admin_del"):
         db_delete_document(sel["id"])
         st.success("🗑 මකා දැමුවා")
         st.rerun()
+
+    # Attach PDF to existing doc
+    up_pdf = st.file_uploader("මේ ලේඛනයට මුල් PDF එකක් අමුණන්න", type=["pdf"], key="attach_pdf")
+    if up_pdf:
+        if st.button("📎 මුල් PDF අමුණන්න", type="primary", key="attach_pdf_btn"):
+            db_attach_pdf(sel["id"], up_pdf.getvalue(), up_pdf.name)
+            st.success("✅ මුල් PDF එක අමුණන ලදී")
+            st.rerun()
 
 
 def _admin_csv_tab():
@@ -2095,46 +2288,32 @@ def _admin_sheets_tab():
 
 
 def _admin_pdf_tab():
-    st.markdown("### 📕 PDF → පෙළ + මුල් PDF ගොනුව සුරැකීම")
-    st.caption("PDF එකෙන් අකුරු උපුටා ගන්නා අතරම මුල් PDF ෆයිල් එකේ පිටපතද ගබඩා වේ. පසුව එය ඒ විදියටම බාගත හැක.")
+    st.markdown("### 📕 PDF → පෙළ + මුල් PDF ගොනුව සුරැකීම (Batch)")
+    st.caption("එකවර PDF කිහිපයක් උඩුගත කර ඒවායේ පෙළ සහ මුල් PDF ෆයිල් එකේ පිටපතද ගබඩා කරගන්න.")
     counter = st.session_state.get("pdf_counter", 0)
-    file = st.file_uploader("PDF", type=["pdf"], key=f"pdf_up_{counter}")
-    if not file:
+    files = st.file_uploader("PDF ගොනු (එකක් හෝ කිහිපයක්)", type=["pdf"], accept_multiple_files=True, key=f"pdf_up_{counter}")
+    if not files:
         return
-    if st.button("📖 පෙළ උපුටා ගන්න", key="pdf_extract"):
-        with st.spinner("PDF කියවමින්..."):
-            text, pages, err = extract_pdf_text(file)
-        st.session_state["pdf_extracted"] = {
-            "name": file.name, "text": text, "pages": pages, "err": err,
-            "size": len(file.getvalue()),
-        }
-    ext = st.session_state.get("pdf_extracted")
-    if not ext or ext["name"] != file.name:
-        return
-    text = ext.get("text") or ""
-    if ext.get("err"):
-        st.warning(f"⚠️ {ext['err']}")
-    st.success(f"✅ පිටු {ext.get('pages')} · අකුරු {len(text):,} · ගොනු ප්‍රමාණය {ext.get('size', 0):,} bytes")
-    st.text_area("පෙරදසුන", text[:1500], height=160, disabled=True, key="pdf_prev")
-    title = st.text_input("මාතෘකාව", value=file.name.replace(".pdf", ""), key="pdf_title")
-    cat = st.selectbox("ප්‍රවර්ගය", list(CATEGORIES.keys()), format_func=lambda x: CATEGORIES[x], key="pdf_cat")
-    if st.button("💾 මුල් PDF සමඟ ගබඩා කරන්න", type="primary", key="pdf_save"):
-        if len(text.strip()) < 20:
-            st.error("පෙළ ඉතා කුඩා")
-        else:
+    cat = st.selectbox("ප්‍රවර්ගය", list(CATEGORIES.keys()), format_func=lambda x: CATEGORIES[x], key="pdf_cat_batch")
+    if st.button(f"💾 PDF {len(files)}ක් සුරකින්න (මුල් PDF සමඟ)", type="primary", key="pdf_save_batch"):
+        saved = 0
+        for f in files:
+            with st.spinner(f"කියවමින්: {f.name}..."):
+                text, pages, err = extract_pdf_text(f)
             new_id, created = db_save_document({
-                "title": title,
+                "title": f.name.replace(".pdf", "").replace("_", " "),
                 "content": text,
                 "category": cat,
                 "source": "pdf",
-                "pdf_blob": file.getvalue(),
-                "pdf_filename": file.name,
+                "pdf_blob": f.getvalue(),
+                "pdf_filename": f.name,
             })
-            st.session_state["pdf_counter"] = counter + 1
-            st.session_state.pop("pdf_extracted", None)
-            st.success("✅ මුල් PDF ගොනුව සමඟ සුරකින ලදී" if created else "ℹ️ දැනටමත් තිබේ (PDF එක අමුණන ලදී)")
-            st.balloons()
-            st.rerun()
+            if created:
+                saved += 1
+        st.session_state["pdf_counter"] = counter + 1
+        st.success(f"✅ PDF {saved}ක් මුල් ගොනු සමඟ සුරැකිණි!")
+        st.balloons()
+        st.rerun()
 
 
 def _admin_web_tab():
@@ -2323,7 +2502,6 @@ def boot():
             if data:
                 restore_db_bytes(data)
                 st.toast("☁️ GitHub එකෙන් දත්ත ප්‍රතිස්ථාපනය විය")
-        # Auto-sync Google Sheet sources once per session (so public chat gets fresh sheet info even without Gemini)
         if db_list_sheet_sources() and not st.session_state.get("_boot_sheet_sync"):
             st.session_state["_boot_sheet_sync"] = True
             try:
@@ -2390,7 +2568,6 @@ def main():
         except Exception:
             pass
 
-        # Quick data download in sidebar
         if st.button("📥 සියලු දත්ත CSV බාගන්න", key="sidebar_csv"):
             data = export_documents_csv()
             if data:
